@@ -4475,7 +4475,9 @@ async function autoClient(env, client, now) {
       const tl = offerTimeline({ pricing, quotes: qs, lead: { createdAt: r.created_at } }, now);
       // Prva ponuda još nije poslata (čeka Approve & send): rok i podsjetnici kreću tek od slanja. Stari leadovi se ne diraju.
       if (qs.sent?.at) jobs.push({ ev: 'quote_ready', key: `quote_ready:${r.id}:${qs.sent.at}`, at: Number(qs.sent.at), until: Number(qs.sent.at) + 48 * 3600_000, lead: r.id, tl, tz: validTz(pg.tz) || storeTz });
-      else if (!st.disabled.quote_ready && since && r.created_at >= since) continue;
+      // Bez slanja kroz sistem nema podsjetnika na ponudu, ni za stare leadove (Ognjen 28.11.2026: "workflow kreće kad Enrique
+      // krene slati kroz ovaj sistem"). Stari lead se uključuje tako što mu Enrique pošalje ponudu preko Approve & send.
+      else if (!st.disabled.quote_ready) continue;
       const clicks = (Array.isArray(pg.actions) ? pg.actions : []).filter((x) => x.action === 'deposit').map((x) => x.at);
       for (const e of offerEvents({ tl, leadId: r.id, views: pg.views || 0, clicks, paid: !!parseJson(r.deposit).paidAt, booked: withAppt.has(r.id), replied: Number(pg.repliedAt) || 0 })) jobs.push({ ...e, lead: r.id, tl, tz: validTz(pg.tz) || storeTz });
     }
@@ -4486,6 +4488,8 @@ async function autoClient(env, client, now) {
         AND ((a.status = 'booked' AND a.start_at > ? AND a.start_at < ?) OR (a.status != 'booked' AND a.updated_at > ?))`).bind(client.id, now - 3600_000, now + 8 * 864e5, now - 3 * 864e5).all()).results;
     for (const a of appts) {
       if (!a.lead_id) continue;
+      // Samo termini zakazani poslije paljenja Automations; stari termini ne dobijaju podsjetnike naknadno.
+      if (since && Number(a.created_at) < since) continue;
       let r = leads.get(a.lead_id);
       if (!r) { r = await env.DB.prepare(`${SEL} AND l.id = ?`).bind(client.id, a.lead_id).first(); if (!r) continue; leads.set(r.id, r); }
       const evs = apptEvents({ id: a.id, kind: a.kind, start: a.start_at, end: a.end_at, created: a.created_at, updated: a.updated_at, status: a.status, replaced: !!a.replaced }, !!parseJson(r.deposit).paidAt);
@@ -4499,6 +4503,8 @@ async function autoClient(env, client, now) {
     for (const r of rows) {
       leads.set(r.id, r);
       const o = parseOrder(r.order_data);
+      // Preuzimanje prije paljenja Automations ne dobija zahvalu ni molbu za recenziju naknadno.
+      if (since && o.pickedAt && Number(o.pickedAt) < since) continue;
       const evs = reviewEvents({ leadId: r.id, readyAt: o.stage === LAST_STAGE ? Number(o.at.ready) || null : null, pickedAt: o.pickedAt, gift: o.gift, occasion: o.occasion, remake: o.remake, grillz: parseJson(r.answers).type === 'grillz' }, st, storeTz);
       for (const e of evs) jobs.push({ ...e, lead: r.id, tz: validTz(parseJson(r.page).tz) || storeTz });
     }
@@ -4609,7 +4615,7 @@ function quoteSendView(l, st, ch) {
   const quotes = parseJson(l.quotes);
   const reason = quoteBlock(st, ch, quotes, !!l.archived_at);
   const sent = sentView(quotes.sent);
-  return { sent, can: !reason, reason, mode: st.quoteMode, via: { text: ch.textVia, email: ch.emailVia }, toApprove: !reason && !sent && st.quoteMode === 'approve' };
+  return { sent, can: !reason, reason, mode: st.quoteMode, via: { text: ch.textVia, email: ch.emailVia }, toApprove: !reason && !sent && st.quoteMode === 'approve' && !!st.since && Number(l.created_at) >= st.since };
 }
 async function quoteChannels(env, client) {
   const d = parseJson(client.data);
