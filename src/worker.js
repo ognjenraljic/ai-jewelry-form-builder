@@ -2204,7 +2204,7 @@ async function portalStats(env, client) {
   };
 }
 // Automatske quote poruke nisu ovdje: stižu uz svaki lead (dvije po leadu) i samo bi zatrpale listu.
-const NOTIFY_TYPES = ['created', 'page_view', 'page_action', 'refresh_requested', 'deposit_unpaid', 'refresh_ready', 'refresh_moved', 'appointment_unmarked', 'order_picked', 'chat_question', 'auto_sent', 'auto_send_failed', 'alert_failed', 'order_created', 'appointment_booked', 'appointment_cancelled', 'deposit_paid', 'deposit_returned', 'fulfillment', 'quote_awaiting', 'quote_reminder'];
+const NOTIFY_TYPES = ['created', 'page_view', 'page_action', 'refresh_requested', 'deposit_unpaid', 'refresh_ready', 'refresh_moved', 'appointment_unmarked', 'order_picked', 'chat_question', 'auto_sent', 'auto_send_failed', 'alert_failed', 'order_created', 'appointment_booked', 'appointment_cancelled', 'deposit_paid', 'deposit_returned', 'fulfillment', 'quote_awaiting', 'quote_reminder', 'quote_text_failed'];
 async function portalNotifications(env, client) {
   const since = Date.now() - 30 * 864e5;
   const rows = (await env.DB.prepare(`SELECT e.id, e.lead_id, e.type, e.at, e.meta, l.name, l.email, json_extract(l.answers, '$.type') AS piece
@@ -2756,6 +2756,20 @@ async function quoTagClear(env, client) {
   }
 }
 
+// Isporuka SMS-a ponude upisana na lead (quotes.sent), samo za zadnje slanje (ključ quote_ready:<lead>:<sent.at>).
+async function quoteTextStatus(env, clientId, extId, patch) {
+  if (!extId) return;
+  const row = await env.DB.prepare(`SELECT id, lead_id FROM ghl_events WHERE client_id = ? AND ext_id = ? AND ev = 'quote_ready' LIMIT 1`).bind(clientId, extId).first();
+  if (!row?.lead_id) return;
+  const at = Number(String(row.id).split(':').pop());
+  const [k, v] = Object.entries(patch)[0];
+  // Kasna potvrda isporuke ne briše neuspjeh, a neuspjeh briše raniju potvrdu.
+  const extra = k === 'textFailed' ? ", '$.sent.textDelivered', json('null')" : '';
+  const guard = k === 'textDelivered' ? " AND json_extract(quotes, '$.sent.textFailed') IS NULL" : '';
+  const r = await env.DB.prepare(`UPDATE leads SET quotes = json_set(quotes, '$.sent.${k}', ?${extra}) WHERE id = ? AND json_extract(quotes, '$.sent.at') = ?${guard}`).bind(v, row.lead_id, at).run();
+  if (k === 'textFailed' && r.meta?.changes) await logEvent(env, row.lead_id, 'quote_text_failed', { via: 'quo' });
+}
+
 // Webhook iz Quo-a: potpis (Standard Webhooks), odgovori kupaca (STOP / START / razgovor) i potvrde isporuke.
 async function quoHook(request, env, ctx, hookKey) {
   const client = await env.DB.prepare(`SELECT id, name, data FROM clients WHERE json_extract(data, '$.quo.hookKey') = ?`).bind(hookKey).first();
@@ -2771,9 +2785,12 @@ async function quoHook(request, env, ctx, hookKey) {
   const now = Date.now();
   if (ev.type === 'message.delivered') {
     await env.DB.prepare('UPDATE ghl_events SET acked_at = ? WHERE client_id = ? AND ext_id = ?').bind(now, client.id, String(res.id || '')).run();
+    await quoteTextStatus(env, client.id, String(res.id || ''), { textDelivered: now });
   } else if (ev.type === 'message.failed' || ev.type === 'message.undelivered') {
     // tries = 3: sweep ga ne pokušava ponovo (poruka je već otišla kod Quo-a, nije stigla do kupca).
     await env.DB.prepare(`UPDATE ghl_events SET status = 'failed', tries = 3, error = ? WHERE client_id = ? AND ext_id = ?`).bind('The carrier did not deliver this text.', client.id, String(res.id || '')).run();
+    // Ponuda (Approve & send): kartica leada više ne smije izgledati kao da je SMS stigao (28.11.2026, District test).
+    await quoteTextStatus(env, client.id, String(res.id || ''), { textFailed: 'The carrier did not deliver this text. Your Quo number may still need A2P approval, or this number cannot receive texts.' });
   } else if (ev.type === 'message.received') {
     const from = toE164(cx.senderIdentifier);
     const word = String(res.text || '').toUpperCase().replace(/[^A-Z]/g, '');
@@ -4609,7 +4626,8 @@ function quoteBlock(st, ch, quotes, archived) {
   if (archived) return 'This lead is archived';
   return '';
 }
-const sentView = (x) => (x && Number(x.at) ? { at: Number(x.at), by: x.by === 'auto' ? 'auto' : 'portal', count: Number(x.count) || 1, text: x.text || null, email: x.email || null, note: x.note || '' } : null);
+// textFailed: operater nije isporučio SMS (Quo webhook); textDelivered: Quo potvrdio isporuku. Oboje stiže poslije klika.
+const sentView = (x) => (x && Number(x.at) ? { at: Number(x.at), by: x.by === 'auto' ? 'auto' : 'portal', count: Number(x.count) || 1, text: x.text || null, email: x.email || null, note: x.note || '', textFailed: x.textFailed || '', textDelivered: Number(x.textDelivered) || null } : null);
 // Za karticu leada: može li se slati, zašto ne, je li poslato, čeka li odobrenje.
 function quoteSendView(l, st, ch) {
   const quotes = parseJson(l.quotes);

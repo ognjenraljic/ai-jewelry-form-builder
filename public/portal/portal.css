@@ -1789,6 +1789,8 @@ button.dbar.future { opacity: .35; cursor: default; }
 .qsend-hint, .qsend-why, .qsend-line { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-soft); }
 .qsend-line { margin: 0 0 8px; color: var(--ink); }
 .qsend-why { color: var(--warn, #f0a23b); }
+.qsend-alert { margin: 0 0 10px; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ink); background: rgba(239, 106, 106, .12); border: 1px solid rgba(239, 106, 106, .55); border-radius: 8px; }
+.qsend-alert b { color: #ef6a6a; }
 .pill.to-approve { background: rgba(240, 162, 59, .16); color: #f0a23b; border-color: rgba(240, 162, 59, .5); font-weight: 700; }
 .qsd { width: min(560px, calc(100vw - 32px)); }
 .qsd-to { white-space: normal; margin: 0 0 12px; }

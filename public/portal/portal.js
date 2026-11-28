@@ -248,8 +248,15 @@ function quoteSendBlock(l, key) {
   const when = (t) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const off = readOnly() || !s.can;
   if (s.sent) {
-    const how = [s.sent.text ? `text via ${VIA[s.sent.text]}` : '', s.sent.email ? `email via ${VIA[s.sent.email]}` : ''].filter(Boolean).join(', ');
-    return `<div class="qsend is-sent" data-qsend="${esc(l.id)}"><p class="qsend-line"><b>Sent ${esc(when(s.sent.at))}</b>${s.sent.by === 'auto' ? ' (automatically)' : ''}${how ? ` · ${esc(how)}` : ''}${s.sent.count > 1 ? ` · sent ${s.sent.count} times` : ''}</p>${s.sent.note ? `<p class="qsend-why">${esc(s.sent.note)}</p>` : ''}
+    const failed = s.sent.textFailed;
+    const skipped = !failed && /^Text not sent:/.test(s.sent.note || '') ? s.sent.note.replace(/^Text not sent:\s*/, '') : '';
+    const textPart = s.sent.text ? `text via ${VIA[s.sent.text]}${failed ? ' (not delivered)' : s.sent.textDelivered ? ' (delivered)' : ''}` : '';
+    const how = [textPart, s.sent.email ? `email via ${VIA[s.sent.email]}` : ''].filter(Boolean).join(', ');
+    // SMS nije stigao do kupca: jasno upozorenje umjesto sitne napomene, da "Sent" ne zavara (28.11.2026).
+    const warn = failed ? `<p class="qsend-alert" role="alert"><b>Text NOT delivered.</b> ${esc(failed)}${s.sent.email ? ' The email went out.' : ''}</p>`
+      : skipped ? `<p class="qsend-alert" role="alert"><b>Text NOT sent:</b> ${esc(skipped === 'no SMS consent' ? 'the customer did not tick the text message consent box on the form' : skipped)}.${s.sent.email ? ' Only the email went out.' : ''}</p>` : '';
+    const note = !skipped && s.sent.note ? `<p class="qsend-why">${esc(s.sent.note)}</p>` : '';
+    return `<div class="qsend is-sent${warn ? ' has-alert' : ''}" data-qsend="${esc(l.id)}"><p class="qsend-line"><b>Sent ${esc(when(s.sent.at))}</b>${s.sent.by === 'auto' ? ' (automatically)' : ''}${how ? ` · ${esc(how)}` : ''}${s.sent.count > 1 ? ` · sent ${s.sent.count} times` : ''}</p>${warn}${note}
       <button type="button" class="btn small" data-act="quote-send" data-qk="${esc(key)}" ${off ? 'disabled' : ''}>Send again</button>${!s.can ? `<p class="qsend-why">${esc(s.reason)}</p>` : ''}</div>`;
   }
   return `<div class="qsend" data-qsend="${esc(l.id)}"><button type="button" class="btn primary" data-act="quote-send" data-qk="${esc(key)}" ${off ? 'disabled' : ''}>Approve &amp; send</button>
@@ -2235,6 +2242,7 @@ const NT = {
   page_action: ['hot', (x) => `<b>${esc(x.name)}</b> ${x.meta.action === 'appointment' ? 'asked for an appointment' : 'wants to reserve with a deposit'}${x.meta.option === 'fit' ? ' · Option 2' : x.meta.option === 'picked' ? ' · Option 1' : ''}`],
   quote_awaiting: ['hot', (x) => `<b>${esc(x.name)}</b>'s quote is ready and waits for your OK. Open the lead and tap Approve &amp; send.`],
   quote_reminder: ['warn', (x) => `<b>${esc(x.name)}</b> has been waiting 2 hours for their quote. Approve &amp; send it.`],
+  quote_text_failed: ['warn', (x) => `The quote text to <b>${esc(x.name)}</b> was <b>not delivered</b> by the carrier. Call them or check your Quo A2P registration.`],
   auto_sent: ['mail', (x) => `First message emailed to <b>${esc(x.name)}</b> automatically`],
   appointment_booked: ['hot', (x) => `<b>${esc(x.name)}</b> ${x.meta.moved ? 'moved their' : 'booked an'} ${x.meta.kind === 'online' ? 'online consultation' : 'studio visit'}${x.meta.start ? ` for ${esc(apptWhen(x.meta.start))}` : ''}`],
   appointment_cancelled: ['warn', (x) => `${x.meta.by === 'store' ? 'You cancelled the appointment with' : 'Appointment cancelled by'} <b>${esc(x.name)}</b>`],
@@ -2254,7 +2262,7 @@ const NT = {
 // Kategorije obavještenja (District 27.11.2026): Leads, Metal movement, termini u radnji, online termini, depoziti,
 // svaka svojom bojom (narandžasto metal, plavo leadovi...), i ostala aktivnost (posjete, chatbot, mejlovi).
 const NT_GROUPS = [
-  ['leads', 'Leads', ['created', 'refresh_requested', 'chat_question', 'quote_awaiting', 'quote_reminder'], '#5aa9ff'],
+  ['leads', 'Leads', ['created', 'refresh_requested', 'chat_question', 'quote_awaiting', 'quote_reminder', 'quote_text_failed'], '#5aa9ff'],
   ['metals', 'Metal movement', ['metal_move'], '#f0a23b'],
   ['visit', 'Store appointments', ['appointment_booked', 'appointment_cancelled', 'appointment_unmarked', 'appointment_status'], '#b38cff'],
   ['online', 'Online appointments', [], '#35d0c4'],

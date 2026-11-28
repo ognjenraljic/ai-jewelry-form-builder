@@ -453,6 +453,27 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   ok(tq1.log.includes('jl quote ready') && tq1.c.tags.includes('jl texts via quo') && (await fieldVal(lq.email, 'jl_quote_message')) === lq.quotes.picked.msg, 'Quo kanal: GHL tag za mejl + polje sa porukom');
   ok(histFor((await Q.wf()).body, 'quote_ready').some((h) => h.name === 'Quin Quo' && h.channel === 'quo' && h.body === mq.content), 'istorija: Quo red sa tekstom');
   ok(sq.body.quoteSend.sent.text === 'quo' && sq.body.quoteSend.sent.email === 'ghl', 'sent pamti kanale: text quo, email ghl');
+  // Isporuka SMS-a ponude na kartici leada (28.11.2026): operater odbio -> textFailed + notifikacija; kasni delivered ne briše neuspjeh
+  const vQ = (await Q.wf()).body;
+  const whQ = Object.values((await quo()).webhooks).find((w) => w.url.endsWith(new URL(vQ.quo.webhookUrl).pathname));
+  const emitQ = (event) => fetch(`${QUO}/_emit`, { method: 'POST', body: JSON.stringify({ url: `${BASE}${new URL(vQ.quo.webhookUrl).pathname}`, webhookId: whQ.id, event }) }).then(j).then((x) => x.body);
+  const qMsgEv = (type, id) => ({ id: `EV${Math.random()}`, type, data: { resource: { id, direction: 'outgoing', status: type.split('.')[1] }, context: { phoneNumberId: 'PNmain00001' } } });
+  ok((await emitQ(qMsgEv('message.undelivered', mq.id))).status === 200, 'webhook: undelivered za SMS ponude prihvaćen');
+  let lqf = await leadRow(Q, Q1.id);
+  ok(/carrier did not deliver/.test(lqf.quoteSend.sent.textFailed) && !lqf.quoteSend.sent.textDelivered && lqf.quoteSend.sent.at === sq.body.quoteSend.sent.at, `kartica: textFailed upisan na zadnje slanje (${lqf.quoteSend.sent.textFailed})`);
+  ok((await fetch(`${BASE}/api/portal/notifications`, { headers: Q.C }).then(j)).body.items.some((x) => x.type === 'quote_text_failed' && x.name === 'Quin Quo'), 'notifikacija: SMS ponude nije isporučen');
+  await emitQ(qMsgEv('message.delivered', mq.id));
+  lqf = await leadRow(Q, Q1.id);
+  ok(!!lqf.quoteSend.sent.textFailed && !lqf.quoteSend.sent.textDelivered, 'kasni delivered ne briše neuspjeh');
+  await sleep(1100);
+  const sqA = await sendQuote(Q, Q1.id);
+  const mqA = (await quo()).messages.findLast((m) => m.to[0] === '+13035550311');
+  ok(sqA.status === 200 && !sqA.body.quoteSend.sent.textFailed && mqA.id !== mq.id, 'Send again: novo slanje kreće bez starog neuspjeha');
+  await emitQ(qMsgEv('message.undelivered', mq.id));
+  ok(!(await leadRow(Q, Q1.id)).quoteSend.sent.textFailed, 'neuspjeh STARE poruke ne kvari novo slanje');
+  await emitQ(qMsgEv('message.delivered', mqA.id));
+  lqf = await leadRow(Q, Q1.id);
+  ok(lqf.quoteSend.sent.textDelivered > 0 && !lqf.quoteSend.sent.textFailed, 'delivered: kartica dobija potvrdu isporuke');
   // Bez SMS pristanka: SMS preskočen, mejl (GHL tag) ide
   const Q2 = await mkLead(Q, { name: 'Nia NoSms', phone: '303 555 0312', sms: false, mkt: false });
   const lq2 = await waitPicked(Q, Q2.id);
@@ -460,6 +481,7 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   const nq2 = (await quo()).messages.length;
   sq = await sendQuote(Q, Q2.id);
   ok(pq2.body.sms.willSend === false && /no SMS consent/.test(pq2.body.sms.why) && sq.status === 200 && (await quo()).messages.length === nq2 && (await tagsOf(lq2.email)).log.includes('jl quote ready'), `bez SMS pristanka: preview kaže zašto, SMS ne ide, mejl (tag) ide (${pq2.status} ${JSON.stringify(pq2.body.sms)} ${sq.status} ${sq.body.error || ''} ${(await quo()).messages.length}/${nq2})`);
+  ok(/^Text not sent: no SMS consent/.test(sq.body.quoteSend.sent.note) && !sq.body.quoteSend.sent.text, `kartica: bez pristanka sent.note kaže da SMS nije poslat (${sq.body.quoteSend.sent.note})`);
 
   // Auto način
   const U = await mkClient('QA Auto', { gate: true });
