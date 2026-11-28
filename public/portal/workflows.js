@@ -382,15 +382,36 @@ function tipShow(n) {
   if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'wf-tip'; tipEl.setAttribute('role', 'tooltip'); document.body.appendChild(tipEl); }
   tipEl.innerHTML = tipHtml(s, d);
   tipEl.classList.add('on');
-  const r = n.getBoundingClientRect();
-  const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
-  let left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
-  let top = r.bottom + 8;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 8);
+  C.app.querySelectorAll('.wf-node.is-hover').forEach((x) => x.classList.remove('is-hover'));
+  n.classList.add('is-hover');
+  placeBeside(n.getBoundingClientRect());
+}
+// Kartica iskače PORED koraka (desno, pa lijevo), da se hoverovani korak i dalje vidi (28.11.2026, Ognjen).
+// Ako sa strane nema mjesta (uzak ekran), ide ispod ili iznad, nikad preko koraka.
+function placeBeside(r) {
+  const gap = 14, m = 8;
+  tipEl.style.maxHeight = '';
+  const w = tipEl.offsetWidth;
+  let side = innerWidth - r.right - gap - m >= w ? 'right' : r.left - gap - m >= w ? 'left' : '';
+  let left, top;
+  if (side) {
+    const h = tipEl.offsetHeight;
+    left = side === 'right' ? r.right + gap : r.left - gap - w;
+    top = Math.min(Math.max(m, r.top + r.height / 2 - h / 2), Math.max(m, innerHeight - h - m));
+    tipEl.style.setProperty('--ay', `${Math.min(Math.max(18, r.top + r.height / 2 - top), h - 18)}px`);
+  } else {
+    const below = innerHeight - r.bottom - gap - m, above = r.top - gap - m;
+    side = below >= above ? 'below' : 'above';
+    tipEl.style.maxHeight = `${Math.max(160, side === 'below' ? below : above)}px`;
+    const h = tipEl.offsetHeight;
+    left = Math.min(Math.max(m, r.left + r.width / 2 - w / 2), innerWidth - w - m);
+    top = side === 'below' ? r.bottom + gap : r.top - gap - h;
+  }
+  tipEl.dataset.side = side;
   tipEl.style.left = `${left}px`;
   tipEl.style.top = `${top}px`;
 }
-function tipHide() { tipEl?.classList.remove('on'); }
+function tipHide() { tipEl?.classList.remove('on'); C?.app?.querySelectorAll('.wf-node.is-hover').forEach((x) => x.classList.remove('is-hover')); }
 
 // ---------- Panel koraka ----------
 function panel(d) {
