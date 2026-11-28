@@ -444,7 +444,7 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   const Q1 = await mkLead(Q, { name: 'Quin Quo', phone: '303 555 0311' });
   const lq = await waitPicked(Q, Q1.id);
   const pq = await preview(Q, Q1.id);
-  ok(pq.body.sms.willSend && /^Hi Quin[\s\S]+http.+\/p\/[\s\S]+\n\nEnrique, QA Quo \w+\. Reply STOP to opt out\.$/.test(pq.body.sms.text) && /Text from your Quo number \+1 303 555 0100 · email from GoHighLevel/.test(pq.body.from), `preview Quo: SMS tekst i izvor (${pq.body.sms?.text?.slice(0, 80)})`);
+  ok(pq.body.sms.willSend && /^Hi Quin[\s\S]+http.+\/p\/[\s\S]+\n\nReply STOP to opt out\.$/.test(pq.body.sms.text) && /Text from your Quo number \+1 303 555 0100 · email from GoHighLevel/.test(pq.body.from), `preview Quo: SMS tekst i izvor (${pq.body.sms?.text?.slice(0, 80)})`);
   const nq = (await quo()).messages.length;
   sq = await sendQuote(Q, Q1.id);
   const mq = (await quo()).messages.findLast((m) => m.to[0] === '+13035550311');
