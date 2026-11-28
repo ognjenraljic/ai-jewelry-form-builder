@@ -225,7 +225,8 @@ export const FLOWS = [
 ];
 // Tekstovi za SMS preko Quo-a (iz docs/ghl-workflows-en.md, sekcija 6). null = nema SMS teksta (interni / zahvala u GHL-u).
 export const DEFAULT_TEMPLATES = {
-  quote_ready: "Hey {first_name}, this is {sender} from {store}. Your custom {piece} design and price are ready: {page_url} Reply STOP to opt out.",
+  // SMS je cijela odobrena ponuda (Ognjen 28.11.2026: "da i SMS bude ona poruka iz portala"), sa potpisom i STOP (A2P).
+  quote_ready: "{quote_message}\n\n{sender}, {store}. Reply STOP to opt out.",
   deposit_click: "Hi {first_name}, this is {sender} from {store}. I saw you opened the deposit for your {piece}. Anything I can help with? I can hold it with a smaller deposit or set up a quick call.",
   offer_unopened: "Hey {first_name}, this is {sender} from {store}. Did you get a chance to see your {piece} design? It's here: {page_url} Reply STOP to opt out.",
   offer_saved: 'Hey {first_name}, your {piece} design is saved here: {page_url} Price held until {offer_expires}. Questions? Just reply. Reply STOP to opt out.',
