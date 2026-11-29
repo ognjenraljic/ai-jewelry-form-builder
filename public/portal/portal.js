@@ -2199,14 +2199,7 @@ function areaHint(phone) {
   const a = areaOf(phone);
   return a ? `<span class="area-hint" title="Area code ${esc(a.code)} · ${esc(a.region)}. Where the number is from, not always where the customer lives.">${PIN}${esc(a.label)}</span>` : '';
 }
-// Zaglavlje kartice leada (30.11.2026): isti sadržaj u četiri rasporeda za izbor. `?hdr=v1..v4` (samo lokalno) prebacuje;
-// podrazumijevano h1-editorial. Kad se izabere jedan, ostali se brišu.
-const HDR_VARIANTS = { v1: 'h1-editorial', v2: 'h2-identity-card', v3: 'h3-two-rows', v4: 'h4-compact-strip' };
-function hdrVariant() {
-  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return 'h1-editorial';
-  const q = new URLSearchParams(location.search).get('hdr') || '';
-  return HDR_VARIANTS[q] || (Object.values(HDR_VARIANTS).includes(q) ? q : 'h1-editorial');
-}
+// Zaglavlje kartice leada (30.11.2026): Ognjen izabrao raspored "two rows" (gore ime, status i brze radnje, ispod Contact / Location / Consent).
 const lhI = (d) => `<svg class="lh-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const LHI = {
   mail: lhI('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7.5l8.5 6 8.5-6"/>'),
@@ -2217,7 +2210,7 @@ const LHI = {
   clock: lhI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
 };
 function leadHead(l, sel) {
-  const v = hdrVariant();
+  const v = 'h3-two-rows';
   const tel = l.phone.replace(/[^\d+]/g, '');
   const smsOk = l.sms?.ok !== false;
   const nm = esc(l.name);
@@ -2237,28 +2230,9 @@ function leadHead(l, sel) {
   const emailChip = `<span class="lh-c lh-email"><a class="lh-cl" href="mailto:${esc(l.email)}">${LHI.mail}<span>${esc(l.email)}</span></a>${copyBtn(l.email, 'email', l.id, 'email')}</span>`;
   const phoneChip = `<span class="lh-c lh-phone"><a class="lh-cl" href="tel:${esc(tel)}">${LHI.phone}<span>${esc(l.phone)}</span></a>${copyBtn(l.phone, 'phone number', l.id, 'phone')}</span>`;
   const reply = replyLine(l);
-  let body;
-  if (v === 'h2-identity-card') {
-    body = `<div class="lh-av" aria-hidden="true">${esc(initials)}</div>
-      <div class="lh-who"><h2 class="lh-name">${nm}</h2><div class="lh-id">${ref}${pills}</div></div>
-      <div class="lh-side">${sel}<span class="lh-when">${date}${sep}${form}</span></div>
-      <div class="lh-chips">${emailChip}${phoneChip}${loc}${consent}</div>`;
-  } else if (v === 'h3-two-rows') {
-    body = `<div class="lh-top"><div class="lh-who"><h2 class="lh-name">${nm}</h2>${ref}${pills}</div><div class="lh-side">${sel}<span class="lh-acts">${acts}</span></div></div>
+  const body = `<div class="lh-top"><div class="lh-who"><h2 class="lh-name">${nm}</h2>${ref}${pills}</div><div class="lh-side">${sel}<span class="lh-acts">${acts}</span></div></div>
       <p class="lh-when">${LHI.clock}<span>${date}</span>${sep}<span>${form}</span></p>
       <dl class="lh-grid"><div><dt>Contact</dt><dd>${emailChip}${phoneChip}</dd></div>${loc ? `<div><dt>Location</dt><dd>${loc}</dd></div>` : ''}${consent ? `<div><dt>Consent</dt><dd>${consent}</dd></div>` : ''}</dl>`;
-  } else if (v === 'h4-compact-strip') {
-    const pop = (inner) => `<span class="lh-pop">${inner}</span>`;
-    body = `<div class="lh-line"><h2 class="lh-name">${nm}</h2>${ref}${pills}${sel}</div>
-      <div class="lh-strip"><span class="lh-si">${emailChip}${pop(acts)}</span><span class="lh-si">${phoneChip}${pop(acts)}</span>${loc ? `<span class="lh-si">${loc}</span>` : ''}${consent ? `<span class="lh-si">${consent}</span>` : ''}</div>
-      <p class="lh-when">${LHI.clock}<span>${date}</span>${sep}<span>${form}</span></p>`;
-  } else {
-    const btn = (href, ic, text, copy) => `<span class="lh-bt"><a class="lh-btl" href="${esc(href)}">${ic}<span>${text}</span></a>${copy}</span>`;
-    body = `<div class="lh-main"><h2 class="lh-name">${nm}</h2>${sel}</div>
-      <p class="lh-meta">${ref}${sep}<span>${date}</span>${sep}<span>${form}</span>${pills}</p>
-      <div class="lh-btns">${btn(`mailto:${l.email}`, LHI.mail, esc(l.email), copyBtn(l.email, 'email', l.id, 'email'))}${btn(`tel:${tel}`, LHI.phone, esc(l.phone), copyBtn(l.phone, 'phone number', l.id, 'phone'))}${smsOk ? `<span class="lh-bt"><a class="lh-btl" href="sms:${esc(tel)}">${LHI.sms}<span>Text</span></a></span>` : ''}</div>
-      ${loc || consent ? `<p class="lh-sub">${loc}${consent}</p>` : ''}`;
-  }
   return `<header class="lh ${v}">${body}${reply}</header>`;
 }
 // A2P (25.11.2026): da li je kupac na formi pristao na SMS. Stari leadovi nemaju zapis pa nema ni oznake.
