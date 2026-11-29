@@ -2137,3 +2137,10 @@ button.pill.to-approve:hover { background: rgba(240, 162, 59, .26); }
 @media (prefers-reduced-motion: reduce) { .lh-pop, .lh-act, .lh-bt { transition: none; } }
 /* Status pilula: strelica malo dalje od ivice (30.11.2026, Ognjen) */
 .status-sel { -webkit-appearance: none; appearance: none; padding: 6px 30px 6px 14px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23a3b6b4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 11px 11px; }
+/* Telefon: obavještenja i dugme Ask ne smiju dirati ivice ekrana (30.11.2026, Ognjen) */
+@media (max-width: 640px) {
+  .nt-float { left: max(16px, calc(env(safe-area-inset-left) + 12px)); right: max(16px, calc(env(safe-area-inset-right) + 12px)); width: auto; bottom: calc(80px + env(safe-area-inset-bottom)); max-height: 46vh; }
+  .ntf-foot { padding: 2px 6px 0; }
+  .pa-fab { right: max(16px, calc(env(safe-area-inset-right) + 12px)); bottom: max(16px, calc(env(safe-area-inset-bottom) + 12px)); }
+}
+.ntf-foot { background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 3px 8px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
