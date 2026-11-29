@@ -220,10 +220,17 @@ function visible(f) {
 // Stil slika forme: Studio Light uzima istu sliku iz /library-light/ (iste putanje). Makro kadrovi ostaju.
 // Slika komada Chain nije iz biblioteke (galerija sajta), pa ima svoj svijetli par.
 const LIGHT_EXTRA = { '/site/gallery/chain-category-v2.webp': '/library-light/pieces/chain-category.webp' };
+// Slike biblioteke su zamijenjene ULTRA HD verzijama pod istim imenom (29.11.2026), a pregledač ih čuva 7 dana:
+// verzija u adresi traži novu sliku. Kad se slike opet zamijene pod istim imenom, podigni LIB_V.
+const LIB_V = 'uhd1';
+// Slika komada Chain na kamenu kao ostali komadi (stara galerijska slika je bila na ravnoj pozadini, 30.11.2026).
+const DARK_ALIAS = { '/site/gallery/chain-category-v2.webp': '/library/chain/cuban.webp' };
+const ver = (src) => (/^\/library(-light)?\/[^?#]+\.webp$/.test(src) ? `${src}?v=${LIB_V}` : src);
 const art = (src) => {
-  if (S.cfg?.imageStyle !== 'light' || typeof src !== 'string') return src;
-  if (LIGHT_EXTRA[src]) return LIGHT_EXTRA[src];
-  return /^\/library\/(?!details\/)[^?#]+\.webp$/.test(src) ? `/library-light/${src.slice(9)}` : src;
+  if (typeof src !== 'string') return src;
+  if (S.cfg?.imageStyle !== 'light') return ver(DARK_ALIAS[src] || src);
+  if (LIGHT_EXTRA[src]) return ver(LIGHT_EXTRA[src]);
+  return ver(/^\/library\/(?!details\/)[^?#]+\.webp$/.test(src) ? `/library-light/${src.slice(9)}` : src);
 };
 // Svijetla slika koja ne postoji (nova slika u biblioteci bez svijetle verzije) vraća se na tamnu.
 document.addEventListener('error', (e) => {
