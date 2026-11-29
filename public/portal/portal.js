@@ -2,6 +2,7 @@ import { createLeadStore } from './leads.js';
 import { initChatbot, openChatbot, chatbotView, openTranscript, confirmLeaveChatbot } from './chatbot.js';
 import { initMetals, openMetals, metalsView } from './metals.js';
 import { initWorkflows, openWorkflows, workflowsView } from './workflows.js';
+import { initCalculator, openCalculator, syncCalculator, calculatorOn } from './calculator.js';
 import { estimate, stoneLayout, applyMarket, isLive, MARKET_METALS, middleGround, LEVELS, PIECES, SUGGESTED_PRICING, GRILLZ_COLS, ICED_COLS, key as pkey, money, leadSpecFrom, isGold, isDental, rowsOf, coverLabel, specDiff, quoteBody, iceKey, iceFields, parseBudget, CHAIN_CATALOG, chainLine, chainWeight, defaultChainLine } from '/pricing.js';
 import { artFor, optionArt, styleArt } from '/option-art.js';
 import { onboardingProblems } from '/onboarding-check.js';
@@ -1217,6 +1218,7 @@ async function boot() {
   initChatbot({ api, esc, when, readOnly, rerender: () => render(), app, P });
   initMetals({ api, esc, readOnly, rerender: () => render(), app, P });
   initWorkflows({ api, esc, readOnly, rerender: () => render(), app, P });
+  initCalculator({ esc, readOnly, P, PR, breakdown, budgetMeter, openLead: openLeadFromCalculator, clearLeads: () => leadStore.clear(), goTab: (tab) => app.querySelector(`.tab[data-tab="${tab}"]`)?.click() });
   // A new setup draft must not hide a client's existing forms or enquiries.
   P.onboardingFlow = hasDraftOnboarding() && (onboardingRequested || (!P.me.forms.length && !P.me.stats.leads));
   P.tab = P.onboardingFlow ? 'onboarding' : 'leads';
@@ -1230,6 +1232,15 @@ async function boot() {
   setInterval(pollNotif, 60_000);
 }
 
+// Calculator: "Open lead" vodi na lead u tabu Leads i otvori karticu Estimated price (kao oznaka "To approve").
+async function openLeadFromCalculator(email, id) {
+  P.archivedView = false; P.tab = 'leads'; P.q = email || ''; P.status = ''; P.piece = ''; P.video = ''; P.day = ''; P.tag = ''; P.budget = '';
+  leadStore.clear();
+  if (await loadLeads()) render();
+  const key = `${id}|p`;
+  const box = app.querySelector(`details[data-qbox="${CSS.escape(key)}"]`);
+  if (box) { box.open = true; if (Q[key]) Q[key].boxOpen = true; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+}
 const obUrl = (path) => path + (P.obQuery || '');
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, credentials: 'same-origin', headers: { ...(opts.json ? { 'content-type': 'application/json' } : {}) } });
@@ -1298,7 +1309,7 @@ function portalTabs() {
   const unseen = P.bookings?.unseen || 0;
   const nUnseen = P.tab === 'notifications' ? 0 : P.notif?.unseen || 0;
   const nAttn = Number(P.notif?.attention) || 0;
-  const tabs = [['leads', 'Leads'], ['forms', 'Forms'], ['pricing', 'Pricing'], ['bookings', `Bookings${unseen ? ` <span class="tab-badge" aria-label="${unseen} new">${unseen}</span>` : ''}`], ['stats', 'Stats'], ['metals', 'Metal movement'], ['notifications', `Notifications${nUnseen ? ` <span class="tab-badge nbadge" aria-label="${nUnseen} new">${nUnseen > 99 ? '99+' : nUnseen}</span>` : ''}`], ['workflows', `Workflows${nAttn ? ` <span class="tab-badge nbadge" aria-label="${nAttn} need attention">${nAttn > 99 ? '99+' : nAttn}</span>` : ''}`], ...(P.me.pageAssistant ? [['chatbot', 'AI chatbot']] : []), ...(P.onboardingFlow && hasDraftOnboarding() ? [['onboarding', 'Store setup']] : [])];
+  const tabs = [['leads', 'Leads'], ...(calculatorOn() ? [['calculator', 'Calculator']] : []), ['forms', 'Forms'], ['pricing', 'Pricing'], ['bookings', `Bookings${unseen ? ` <span class="tab-badge" aria-label="${unseen} new">${unseen}</span>` : ''}`], ['stats', 'Stats'], ['metals', 'Metal movement'], ['notifications', `Notifications${nUnseen ? ` <span class="tab-badge nbadge" aria-label="${nUnseen} new">${nUnseen > 99 ? '99+' : nUnseen}</span>` : ''}`], ['workflows', `Workflows${nAttn ? ` <span class="tab-badge nbadge" aria-label="${nAttn} need attention">${nAttn > 99 ? '99+' : nAttn}</span>` : ''}`], ...(P.me.pageAssistant ? [['chatbot', 'AI chatbot']] : []), ...(P.onboardingFlow && hasDraftOnboarding() ? [['onboarding', 'Store setup']] : [])];
   return `<nav class="tabs" aria-label="Client portal">${tabs.map(([key, label]) => `<button class="tab ${P.tab === key ? 'on' : ''}" data-tab="${key}" ${P.tab === key ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>`;
 }
 
@@ -1323,10 +1334,10 @@ function render() {
       <span class="powered">Powered by <a href="https://jewelrylead.com/" target="_blank" rel="noopener">JewelryLead</a></span>
       ${session.kind === 'client' ? '<button class="btn" data-act="signout" title="Remove the portal from this device">Sign out</button>' : ''}
     </div></header>
-    <main class="wrap ${P.tab === 'leads' || P.tab === 'chatbot' ? 'wide' : P.tab === 'workflows' ? 'midwide' : ''}">
+    <main class="wrap ${P.tab === 'leads' || P.tab === 'chatbot' || P.tab === 'calculator' ? 'wide' : P.tab === 'workflows' ? 'midwide' : ''}">
       ${portalTabs()}
       ${bookingAlert()}
-      ${P.tab === 'stats' || P.tab === 'notifications' || P.tab === 'chatbot' || P.tab === 'metals' || P.tab === 'workflows' ? '' : `<div class="stats">
+      ${P.tab === 'stats' || P.tab === 'notifications' || P.tab === 'chatbot' || P.tab === 'metals' || P.tab === 'workflows' || P.tab === 'calculator' ? '' : `<div class="stats">
         <div class="stat">Leads<b>${stats.leads}</b></div>
         <div class="stat">Last 30 days<b>${stats.recent}</b></div>
         <div class="stat">AI renders<b>${stats.renders}</b></div>
@@ -1337,9 +1348,10 @@ function render() {
       </div>
       ${P.tab === 'leads' ? '' : usageView()}`}
       ${P.me.onboarding?.status === 'submitted' || P.me.onboarding?.status === 'building' ? `<div class="ob-sent"><b>Thank you, we have your answers.</b> We are building your form now and it will appear under Forms. Your leads will show up here as soon as customers use it.</div>` : ''}
-      ${P.tab === 'leads' ? leadsView() : P.tab === 'pricing' ? pricingView() : P.tab === 'bookings' ? bookingsView() : P.tab === 'stats' ? statsView() : P.tab === 'notifications' ? notifView() : P.tab === 'chatbot' ? chatbotView() : P.tab === 'metals' ? metalsView() : P.tab === 'workflows' ? workflowsView() : formsView()}
-      <p class="note">Want to change a form, add styles or questions? Contact your JewelryLead team.</p>
+      ${P.tab === 'leads' ? leadsView() : P.tab === 'pricing' ? pricingView() : P.tab === 'bookings' ? bookingsView() : P.tab === 'stats' ? statsView() : P.tab === 'notifications' ? notifView() : P.tab === 'chatbot' ? chatbotView() : P.tab === 'metals' ? metalsView() : P.tab === 'workflows' ? workflowsView() : P.tab === 'calculator' ? '' : formsView()}
+      ${P.tab === 'calculator' ? '' : '<p class="note">Want to change a form, add styles or questions? Contact your JewelryLead team.</p>'}
     </main>`;
+  syncCalculator();
 }
 
 // AI potrošnja ovog mjeseca naspram mjesečnog budžeta (vidi je i zlatar; trošak po formi ne).
@@ -1420,7 +1432,7 @@ function leadsView(resultsOnly = false) {
       <article class="lead has-calc${P.busy ? ' busy' : ''}" data-find="${esc([l.name, l.email, l.phone, l.ref, l.ref?.replace(/^L-0*/, ''), l.order?.no].filter(Boolean).join(' ').toLowerCase())}">
         <div class="shot-col"><div class="shot ${last ? '' : 'none'}">${last ? `<img src="${esc(last.url)}" alt="AI render for ${esc(l.name)}" width="220" height="220" loading="lazy" data-zoom tabindex="0" />` : 'No render yet'}</div>${last ? genTime(last.ms, 'Picture made in') : ''}${pageBox(l)}</div>
         <div>
-          <div class="lead-top"><h2>${esc(l.name)}</h2>${l.ref ? `<span class="lead-ref" title="Lead ID: search it here or in GoHighLevel">${esc(l.ref)}${copyBtn(l.ref, 'lead ID')}</span>` : ''}${l.quoteSend?.toApprove ? `<button type="button" class="pill to-approve" data-act="approve-open" data-qk="${esc(l.id)}|p">To approve</button>` : ''}<span class="when">${esc(new Date(l.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }))} · <span class="pill">${esc(l.form)}</span></span>${sel}</div>
+          <div class="lead-top"><h2>${esc(l.name)}</h2>${l.ref ? `<span class="lead-ref" title="Lead ID: search it here or in GoHighLevel">${esc(l.ref)}${copyBtn(l.ref, 'lead ID')}</span>` : ''}${l.source === 'calculator' ? '<span class="pill" title="Made in the Calculator tab, with the customer in the store">In store</span>' : ''}${l.quoteSend?.toApprove ? `<button type="button" class="pill to-approve" data-act="approve-open" data-qk="${esc(l.id)}|p">To approve</button>` : ''}<span class="when">${esc(new Date(l.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }))} · <span class="pill">${esc(l.form)}</span></span>${sel}</div>
           <div class="contact"><span class="cpair"><a href="mailto:${esc(l.email)}">${esc(l.email)}</a>${copyBtn(l.email, 'email', l.id, 'email')}</span><span class="cpair"><a href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${esc(l.phone)}</a>${copyBtn(l.phone, 'phone number', l.id, 'phone')}</span>${areaHint(l.phone)}${smsHint(l.sms)}</div>
           ${replyLine(l)}
           ${bookingLine(l)}
@@ -1904,7 +1916,7 @@ app.addEventListener('click', async (e) => {
   if (['ghl-load', 'ghl-save', 'ghl-disconnect', 'ghl-users', 'ghl-calendars', 'ghl-hook', 'ghl-fields'].includes(t.dataset.act)) { ghlAction(t.dataset.act.slice(4)); return; }
   if (t.dataset.ntGroup) { P.notifGroup = t.dataset.ntGroup; render(); return; }
   if (t.dataset.act === 'alert-settings') { P.tab = 'pricing'; render(); app.querySelector('.palerts')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-  if (t.dataset.tab) { if (P.tab === 'chatbot' && t.dataset.tab !== 'chatbot' && !(await confirmLeaveChatbot())) return; P.tab = t.dataset.tab; render(); if (P.tab === 'forms') api('/api/portal/ghl').then((g) => { P.me.ghl = g; if (P.tab === 'forms' && !P.ghlDraft) render(); }).catch(() => {}); if (P.tab === 'bookings') openBookings(); if (P.tab === 'stats') loadStats(); if (P.tab === 'notifications') openNotif(); if (P.tab === 'chatbot') openChatbot(); if (P.tab === 'metals') openMetals(); if (P.tab === 'workflows') openWorkflows(); }
+  if (t.dataset.tab) { if (P.tab === 'chatbot' && t.dataset.tab !== 'chatbot' && !(await confirmLeaveChatbot())) return; P.tab = t.dataset.tab; render(); if (P.tab === 'forms') api('/api/portal/ghl').then((g) => { P.me.ghl = g; if (P.tab === 'forms' && !P.ghlDraft) render(); }).catch(() => {}); if (P.tab === 'bookings') openBookings(); if (P.tab === 'stats') loadStats(); if (P.tab === 'notifications') openNotif(); if (P.tab === 'chatbot') openChatbot(); if (P.tab === 'metals') openMetals(); if (P.tab === 'workflows') openWorkflows(); if (P.tab === 'calculator') openCalculator(); }
   if (t.dataset.act === 'see-bookings') { P.tab = 'bookings'; render(); openBookings(); return; }
   if (t.dataset.act === 'bk-save') { saveBooking(); return; }
   if (t.dataset.leadChat) { openTranscript(t.dataset.leadChat, t.dataset.leadName || ''); return; }
@@ -2180,7 +2192,7 @@ function floatNotif() {
   const n = P.notif;
   const gone = new Set([...(n?.dismissed || []), ...(P.ntGone || [])].map(String));
   const list = (n?.items || []).filter((x) => x.at > (n.seenAt || 0) && !gone.has(String(x.id)));
-  if (!list.length || P.tab === 'notifications' || P.tab === 'workflows') { box.innerHTML = ''; box.hidden = true; return; }
+  if (!list.length || P.tab === 'notifications' || P.tab === 'workflows' || P.tab === 'calculator') { box.innerHTML = ''; box.hidden = true; return; }
   box.hidden = false;
   const max = window.matchMedia('(max-width: 640px)').matches ? 2 : 4;
   box.innerHTML = list.slice(0, max).map((x) => {

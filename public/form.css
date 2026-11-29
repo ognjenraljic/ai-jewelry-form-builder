@@ -413,3 +413,9 @@ button.filmtile:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(
   .foot-row .btn:not(.ghost) { max-width: none; }
 }
 @media (hover: none) { .drop-drag { display: none; } }
+
+/* Calculator u portalu (29.11.2026): traka zlatara gore u formi */
+.staffbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -8px 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+.staff-made { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); font-size: 14px; color: var(--ink); }
+.staff-made b { color: var(--accent); }
+.check a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

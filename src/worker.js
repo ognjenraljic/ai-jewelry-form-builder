@@ -256,10 +256,16 @@ async function getForm(env, id) {
   return json(out);
 }
 
-async function createLead(request, env, ctx) {
+// staff = null: kupac šalje formu (Turnstile, limit po mreži). staff = { clientId }: zlatar je napravio upit u tabu Calculator
+// (29.11.2026): isti tok i ista pravila, ali bez Turnstile-a, sa limitom po radnji i oznakom izvora.
+async function createLead(request, env, ctx, staff = null) {
   const fd = await request.formData();
   const form = await loadForm(env, fd.get('formId'), { live: true });
-  if (!form) return json({ error: 'This form is not available.' }, 404);
+  if (!form) return json({ error: staff ? 'That form is archived or turned off.' : 'This form is not available.' }, staff ? 400 : 404);
+  if (staff) {
+    const owner = await env.DB.prepare('SELECT client_id FROM forms WHERE id = ?').bind(form.id).first();
+    if (!owner || owner.client_id !== staff.clientId) return json({ error: 'Form not found.' }, 404);
+  }
 
   const name = clean(fd.get('name'), 80);
   const email = clean(fd.get('email'), 120).toLowerCase();
@@ -269,13 +275,14 @@ async function createLead(request, env, ctx) {
   if (phone.replace(/\D/g, '').length < 7) return json({ error: 'Please enter a valid phone number.' }, 400);
   if (fd.get('consent') !== 'yes') return json({ error: 'Please accept to be contacted.' }, 400);
   const ip = request.headers.get('cf-connecting-ip') || 'local';
-  if (!(await turnstileOk(env, fd.get('cf-turnstile-response'), ip))) return json({ error: 'Please confirm you are human and try again.' }, 400);
+  if (!staff && !(await turnstileOk(env, fd.get('cf-turnstile-response'), ip))) return json({ error: 'Please confirm you are human and try again.' }, 400);
   // A2P 10DLC: SMS pristanak je neobavezan; čuva se sa vremenom, IP-om, stranicom i tačnim tekstom (dokaz za registraciju i TCPA).
   const ct = contactTexts(form);
   const consent = {
     contact: 1, sms: fd.get('sms_consent') === 'yes' ? 1 : 0, mkt: fd.get('sms_marketing') === 'yes' ? 1 : 0,
     at: Date.now(), ip, page: clean(request.headers.get('referer') || '', 300),
     text: { contact: ct.consent, sms: ct.smsConsent, mkt: ct.smsMarketing },
+    ...(staff ? { by: 'store' } : {}), // pristanke je potvrdio zlatar u ime kupca
   };
 
   let answers;
@@ -308,16 +315,18 @@ async function createLead(request, env, ctx) {
   }
 
   // Limit po mreži, atomično: upit se upiše samo ako mreža nije prešla limit u zadnjem satu.
-  const net = ipNet(request);
-  const limit = env.DEV_MODE === '1' ? 1000 : LEADS_PER_IP_HOUR;
+  // Calculator: limit po radnji (60 na sat), jer sve dolazi sa iste mreže radnje.
+  const net = staff ? `calc:${staff.clientId}` : ipNet(request);
+  const limit = staff ? 60 : env.DEV_MODE === '1' ? 1000 : LEADS_PER_IP_HOUR;
   const id = rid(12);
   const token = rid(24);
+  const pageKey = rid(24);
   const ins = await env.DB.prepare(
     // lead_no (25.11.2026): sljedeći redni broj radnje u istom upisu (D1 izvršava jedan upis odjednom, pa nema duplikata).
-    `INSERT INTO leads (id, form_id, token, name, email, phone, answers, ip, ip_net, created_at, page_key, consent, lead_no)
-     SELECT ?,?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(l2.lead_no), 0) + 1 FROM leads l2 JOIN forms f2 ON f2.id = l2.form_id WHERE f2.client_id = (SELECT client_id FROM forms WHERE id = ?))
+    `INSERT INTO leads (id, form_id, token, name, email, phone, answers, ip, ip_net, created_at, page_key, consent, lead_no, source)
+     SELECT ?,?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(l2.lead_no), 0) + 1 FROM leads l2 JOIN forms f2 ON f2.id = l2.form_id WHERE f2.client_id = (SELECT client_id FROM forms WHERE id = ?)), ?
      WHERE (SELECT COUNT(*) FROM leads WHERE ip_net = ? AND created_at > ?) < ?`
-  ).bind(id, form.id, token, name, email, phone, JSON.stringify(answers), ip, net, Date.now(), rid(24), JSON.stringify(consent), form.id, net, Date.now() - 3600_000, limit).run();
+  ).bind(id, form.id, token, name, email, phone, JSON.stringify(answers), ip, net, Date.now(), pageKey, JSON.stringify(consent), form.id, staff ? 'calculator' : null, net, Date.now() - 3600_000, limit).run();
   if (!ins.meta.changes) return json({ error: 'Too many requests. Please try again later.' }, 429);
 
   // Fotografije tek poslije upisa, pa nema fajlova bez upita.
@@ -339,7 +348,7 @@ async function createLead(request, env, ctx) {
   ctx?.waitUntil?.(autoQuote(env, id, origin).catch((e) => console.error('auto quote', id, e.message))
     .then(() => alertShop(env, id, origin)).catch((e) => console.error('lead alert', id, e.message))
     .then(() => ghlSyncLead(env, id, origin)).catch((e) => console.error('ghl', id, e.message)));
-  return json({ leadId: id, token, maxRenders: form.maxRenders });
+  return json({ leadId: id, token, maxRenders: form.maxRenders, ...(staff ? { pageUrl: `${origin}/p/${pageKey}`, name, email } : {}) });
 }
 
 // Mjesto za render se zauzima jednim upisom: prolazi samo ako upit nije potrošio limit i nema rendera u toku.
@@ -1612,6 +1621,12 @@ async function portalApi(request, env, p, secure, ctx) {
   const formRows = formRes.results;
   const forms = Object.fromEntries(formRows.map((r) => [r.id, JSON.parse(r.data)]));
 
+  // Calculator (29.11.2026): zlatar sa kupcem u radnji prođe formu i, po želji, napravi pravi upit (AI slika, stranica kupca, poruke).
+  if (p === '/api/portal/calculator/lead' && request.method === 'POST') {
+    if (sess.kind === 'view-as') return json({ error: 'Admin view is read-only.' }, 403);
+    return createLead(request, env, ctx, { clientId: client.id });
+  }
+
   if (p === '/api/portal/me' && request.method === 'GET') {
     const d = JSON.parse(client.data || '{}');
     const [stats, perRows, gen, ob, speed, market, spent] = await Promise.all([env.DB.prepare(`SELECT COUNT(DISTINCT l.id) AS leads, COUNT(r.id) AS renders, COUNT(DISTINCT CASE WHEN l.created_at > ? THEN l.id END) AS recent
@@ -1874,7 +1889,7 @@ async function portalApi(request, env, p, secure, ctx) {
     // Brzina (22.11.2026): sve što ne zavisi od stranice ide u isto vrijeme kad i lista (ranije 7 upita zaredom).
     const tz = Math.max(-840, Math.min(840, Number(u.searchParams.get('tz')) || 0));
     const [leadRes, countRows, pieceRows, dayRes, vrowsRes, tagRows, budgetRows, archRow] = await Promise.all([env.DB.prepare(`SELECT l.id, l.form_id, l.name, l.email, l.phone, l.answers, l.ref_key, l.files, l.created_at, l.status, l.note, l.quotes, l.page_key, l.page, l.tags, l.archived_at, l.consent,
-        l.alerted_at, l.auto_sent_at, l.first_reply_at, l.order_no, l.order_data, l.lead_no, l.ghl_order, l.deposit, l.fulfillment,
+        l.alerted_at, l.auto_sent_at, l.first_reply_at, l.order_no, l.order_data, l.lead_no, l.ghl_order, l.deposit, l.fulfillment, l.source,
         (SELECT json_object('kind', a.kind, 'start', a.start_at, 'via', a.via, 'purpose', a.purpose) FROM appointments a WHERE a.lead_id = l.id AND a.status = 'booked' AND a.end_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000 ORDER BY a.start_at LIMIT 1) AS appt,
         ${pageAssistantOn(env) ? "(SELECT json_object('turns', ch.turns, 'handoff', ch.handoff, 'at', ch.updated_at) FROM chats ch WHERE ch.id = 'p_' || l.id)" : 'NULL'} AS chat
       FROM leads l JOIN forms f ON f.id = l.form_id WHERE ${where.join(' AND ')} ORDER BY l.created_at DESC LIMIT ${PAGE_SIZE + 1}`).bind(...args).all(),
@@ -1937,7 +1952,7 @@ async function portalApi(request, env, p, secure, ctx) {
         let files = {};
         try { files = JSON.parse(l.files || '{}'); } catch {}
         return {
-          id: l.id, ref: leadRef(l.lead_no), formId: l.form_id, form: forms[l.form_id]?.name || l.form_id, name: l.name, email: l.email, phone: l.phone, created_at: l.created_at,
+          id: l.id, ref: leadRef(l.lead_no), source: l.source || null, formId: l.form_id, form: forms[l.form_id]?.name || l.form_id, name: l.name, email: l.email, phone: l.phone, created_at: l.created_at,
           status: l.status || 'new', note: l.note || '', archivedAt: l.archived_at || null, tags: parseTags(l.tags), quotes: leadQuotes(l.quotes), quoteSend: quoteSendView(l, qst, qch), page: pageInfo(l), sms: smsState(l.consent),
           alertedAt: l.alerted_at || null, autoSentAt: l.auto_sent_at || null, firstReplyAt: l.first_reply_at || null,
           order: orderView(l.order_no, l.order_data), prodBoard: ghlOrderInfo(l.ghl_order),

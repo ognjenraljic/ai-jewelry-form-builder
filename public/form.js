@@ -56,6 +56,8 @@ const S = {
   sound: false, // zvuk filma (browser dozvoljava autoplay samo bez zvuka)
   tryOk: false, // pristanak za fotografiju (proba na osmijehu)
   ts: '', // Turnstile token
+  staffReadOnly: false,
+  staff: false, // tab Calculator u portalu: zlatar prolazi formu sa kupcem (?staff=1, iframe portala istog porijekla)
 };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LEAD_KEY = `aik_lead:${formId}`;
@@ -81,11 +83,18 @@ async function boot() {
     app.innerHTML = '<section class="step unavailable"><h1>This form is not available</h1><p class="sub">It may have been turned off by the jeweler. Please contact the store directly, or try again later.</p></section>';
     return;
   }
+  // Staff režim se pali samo kad portal istog porijekla odgovori na rukovanje; inače je ovo obična forma kupca.
+  if (new URLSearchParams(location.search).has('staff') && window.parent !== window) {
+    const hs = await staffHandshake();
+    S.staff = !!hs;
+    S.staffReadOnly = !!hs?.readOnly; // admin pregled portala: računa se, ali se upit ne pravi
+    if (S.staff) S.cfg.turnstile = null;
+  }
   applyTheme();
   applyDefaults();
   S.model = S.cfg.dev?.defaultModel || null;
   // Osvježena stranica poslije slanja: vrati kupca na njegov rezultat (upit i token su u ovom tabu).
-  if (!new URLSearchParams(location.search).has('preview')) await restoreLead();
+  if (!S.staff && !new URLSearchParams(location.search).has('preview')) await restoreLead();
   render();
   if (window.parent !== window) initEmbed();
   // Živi pregled u builderu: nacrt stiže preko postMessage, samo sa istog porijekla i samo uz ?preview.
@@ -145,6 +154,26 @@ async function boot() {
       parent.postMessage({ type: 'aik:resize', form: formId, height }, '*');
     }).observe(app);
   }
+}
+
+// Calculator (29.11.2026): forma javlja portalu da je spremna, portal odgovori, i tek tada je staff režim uključen.
+// Portal token se ne vidi u formi: staff ruta koristi isti HttpOnly kolačić portala (iframe je istog porijekla).
+function staffHandshake() {
+  return new Promise((resolve) => {
+    const done = (v) => { removeEventListener('message', on); clearTimeout(t); resolve(v); };
+    const on = (e) => { if (e.origin === location.origin && e.source === window.parent && e.data?.type === 'aik:staff-init') done(e.data); };
+    const t = setTimeout(() => done(null), 3000);
+    addEventListener('message', on);
+    parent.postMessage({ type: 'aik:staff-ready', formId }, location.origin);
+  });
+}
+// Svaka promjena odgovora ide portalu, koji računa cijenu uživo istim kodom kao kartica leada.
+let staffSent = '';
+function staffEmit() {
+  const j = JSON.stringify(S.a);
+  if (j === staffSent) return;
+  staffSent = j;
+  parent.postMessage({ type: 'aik:staff-answers', formId, answers: JSON.parse(j) }, location.origin);
 }
 
 // Tema zlatara: svaka vrijednost postaje CSS varijabla (samo boje, ime iz sigurnog skupa znakova).
@@ -261,6 +290,7 @@ function render() {
   // Logo zlatara: veći i centriran iznad trake koraka. Bez logoa ime brenda ostaje desno, kao do sada.
   const logo = S.cfg.brand?.logo;
   app.innerHTML = `
+    ${S.staff ? '<div class="staffbar"><span>In-store calculator</span><button type="button" class="link" data-act="staff-reset">Start over</button></div>' : ''}
     ${logo ? `<div class="brand-head"><img class="brand-logo" src="${esc(logo)}" alt="${esc(S.cfg.brand?.name || '')}" /></div>` : ''}
     <header class="top">
       <button class="back" data-act="back" ${canBack ? '' : 'hidden'} aria-label="Back">&larr; Back</button>
@@ -271,6 +301,7 @@ function render() {
   if (enter) app.querySelector('.step')?.classList.add('enter');
   restoreImages();
   bind();
+  if (S.staff) staffEmit();
   // Fokus ostaje na onome što je kupac kliknuo (tastatura i čitači ekrana ne gube mjesto).
   if (S.focusKey) { app.querySelector(S.focusKey)?.focus({ preventScroll: true }); S.focusKey = ''; }
   S.fresh = false;
@@ -565,6 +596,7 @@ function setTeeth(id, set) {
 
 
 function contactView() {
+  if (S.staff) return staffContactView();
   const c = S.contact;
   const k = S.cfg.contact;
   const valid = stepValid(cur());
@@ -587,6 +619,32 @@ function contactView() {
       <div class="foot">
         <div class="foot-row">${S.busy ? '' : backBtn()}<button class="btn gold" data-act="submit" ${valid && !S.busy && !S.onboardingPreview ? '' : 'disabled'}>${S.onboardingPreview ? 'Preview only' : S.busy ? 'Sending' : esc(k.button)}</button></div>
         <p class="hint">We never share your details.</p>
+      </div>
+    </section>`;
+}
+
+// Korak kontakta za zlatara: upiše podatke kupca (po želji) i napravi pravi upit kao da ga je kupac poslao.
+function staffContactView() {
+  const c = S.contact;
+  const k = S.cfg.contact;
+  const valid = stepValid(cur());
+  return `
+    <section class="step">
+      <p class="eyebrow">Optional</p>
+      <h1>Send to the customer</h1>
+      <p class="sub">Fill this in only if you want to create a lead and a sales page for this customer.</p>
+      <label class="field"><span class="label">Full name</span><input class="input" data-c="name" autocomplete="off" value="${esc(c.name)}" /></label>
+      <div class="row2">
+        <label class="field"><span class="label">Email</span><input class="input" type="email" data-c="email" autocomplete="off" value="${esc(c.email)}" /></label>
+        <div class="field"><span class="label">Phone</span>${phoneHtml()}</div>
+      </div>
+      <label class="check"><input type="checkbox" data-c="consent" ${c.consent ? 'checked' : ''} /><span>The customer agreed to the <a href="${esc(k.termsUrl)}" target="_blank" rel="noopener">terms</a> and <a href="${esc(k.privacyUrl)}" target="_blank" rel="noopener">privacy policy</a></span></label>
+      <label class="check"><input type="checkbox" data-c="sms" ${c.sms ? 'checked' : ''} /><span>The customer agreed to get texts about this request <em class="opt">Optional</em></span></label>
+      <label class="check"><input type="checkbox" data-c="smsMarketing" ${c.smsMarketing ? 'checked' : ''} /><span>The customer agreed to marketing texts <em class="opt">Optional</em></span></label>
+      ${S.error ? `<p class="error" role="alert">${esc(S.error)}</p>` : ''}
+      <div class="foot">
+        <div class="foot-row">${S.busy ? '' : backBtn()}<button class="btn gold" data-act="submit" ${valid && !S.busy && !S.staffReadOnly ? '' : 'disabled'}>${S.busy ? 'Creating' : 'Create lead and sales page'}</button></div>
+        <p class="hint">${S.staffReadOnly ? 'Admin view: leads cannot be created here. The price calculator works as usual.' : 'The lead is created as if the customer sent the form.'}</p>
       </div>
     </section>`;
 }
@@ -626,12 +684,13 @@ function resultView() {
       ? ['Your design', 'Almost <em>there</em>', 'Your details are saved. We hit a snag creating the preview.']
       : S.productsPreview && !S.renders.length
         ? ['Your design', 'Here it <em>is</em>', 'Preview: the customer\'s AI render appears here, with your shop products under it.']
-        : ['Your design', 'Here it <em>is</em>', esc(r.done)];
+        : ['Your design', 'Here it <em>is</em>', S.staff ? 'Show this to the customer. The lead is saved.' : esc(r.done)];
   return `
     <section class="step">
       <p class="eyebrow">${head[0]}</p>
       <h1>${head[1]}</h1>
       <p class="sub">${head[2]}</p>
+      ${S.staff && S.lead ? '<p class="staff-made"><b>Lead created.</b> Their sales page link and QR code are in the price panel.</p>' : ''}
       ${failed ? '' : `<div class="stage">${stage || (S.productsPreview ? `<div class="forge"><div class="forge-inner">${icon('gem').replace('<svg', '<svg class="gem"')}<div class="forge-msg">AI preview</div></div></div>` : '')}</div>`}
       <div data-filmslot>${filmBar()}</div>
       ${strip}
@@ -642,7 +701,7 @@ function resultView() {
       ${testNote}
       ${tryOnView()}
       ${productsView()}
-      ${!S.test && S.lead && !S.busy && S.renders.length ? '<p class="fine restart"><button type="button" class="link" data-act="restart">Start a new design</button></p>' : ''}
+      ${!S.test && !S.staff && S.lead && !S.busy && S.renders.length ? '<p class="fine restart"><button type="button" class="link" data-act="restart">Start a new design</button></p>' : ''}
       ${dev}
     </section>`;
 }
@@ -1001,6 +1060,7 @@ function bind() {
       if (act === 'retry' || act === 'again') makeRender();
       if (act === 'tweak') doTweak();
       if (act === 'restart') { ss.del(LEAD_KEY); location.reload(); }
+      if (act === 'staff-reset') location.reload();
       if (act === 'mask-toggle' && !S.mask.on) { S.mask.on = true; S.mask.strokes = []; render(); }
       if (act === 'mask-off' && S.mask.on) { S.mask.on = false; S.mask.strokes = []; render(); }
       if (act === 'mask-clear') { S.mask.strokes = []; render(); }
@@ -1048,7 +1108,7 @@ async function takeFile(f, key) {
 }
 
 async function submit() {
-  if (S.busy || S.onboardingPreview || !stepValid(cur())) return;
+  if (S.busy || S.onboardingPreview || S.staffReadOnly || !stepValid(cur())) return;
   S.test = false;
   S.busy = true;
   S.error = '';
@@ -1071,13 +1131,13 @@ async function submit() {
   }
   if (S.cfg.turnstile) fd.set('cf-turnstile-response', S.ts);
   try {
-    const res = await fetch('/api/leads', { method: 'POST', body: fd });
+    const res = await fetch(S.staff ? '/api/portal/calculator/lead' : '/api/leads', { method: 'POST', body: fd, ...(S.staff ? { credentials: 'same-origin' } : {}) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Something went wrong.');
     S.lead = data;
     S.busy = false;
-    ss.set(LEAD_KEY, { leadId: data.leadId, token: data.token });
-    parent.postMessage({ type: 'aik:lead', form: formId }, '*');
+    if (S.staff) parent.postMessage({ type: 'aik:staff-done', formId, leadId: data.leadId, pageUrl: data.pageUrl, name: data.name, email: data.email }, location.origin);
+    else { ss.set(LEAD_KEY, { leadId: data.leadId, token: data.token }); parent.postMessage({ type: 'aik:lead', form: formId }, '*'); }
     go(1);
     makeRender();
   } catch (e) {

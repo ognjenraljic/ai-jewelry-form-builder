@@ -1849,3 +1849,36 @@ button.pill.to-approve:hover { background: rgba(240, 162, 59, .26); }
 .wf-tip[data-side="below"], .wf-tip[data-side="above"] { overflow: auto; }
 .wf-node.is-hover { border-color: var(--line-strong); background: color-mix(in srgb, var(--surface) 70%, transparent); }
 .wf-tip[data-side="right"], .wf-tip[data-side="left"] { max-height: none; }
+
+/* Calculator (29.11.2026): forma kupca u iframe-u lijevo, cijena uživo desno; na telefonu traka sa cijenom pri dnu */
+.cx { padding-top: 0; padding-bottom: 40px; }
+.cx-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.cx-head h2 { margin: 0; font-family: var(--serif); font-size: 30px; font-weight: 500; }
+.cx-head p { margin: 4px 0 0; color: var(--ink-soft); font-size: 14px; max-width: 60ch; }
+.cx-pick { display: grid; gap: 4px; font-size: 12px; color: var(--ink-faint); min-width: 200px; }
+.cx-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
+.cx-form { border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--panel); min-width: 0; }
+.cx-frame { display: block; width: 100%; height: 760px; border: 0; background: transparent; }
+.cx-panel { position: sticky; top: 16px; }
+.cx-sum { display: none; }
+.cx-body { display: grid; gap: 10px; }
+.cx-who { margin: 2px 0 10px; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
+.cx-url { display: grid; gap: 6px; font-size: 12px; color: var(--ink-faint); margin-bottom: 12px; }
+.cx-urlrow { display: flex; gap: 6px; align-items: center; }
+.cx-urlrow .in { flex: 1; min-width: 0; font-size: 12px; }
+.cx-qr { display: grid; justify-items: start; gap: 6px; margin: 0 0 12px; }
+.cx-qr svg { border-radius: 10px; background: #fff; }
+.cx-qr small { color: var(--ink-faint); font-size: 12px; }
+@media (max-width: 900px) {
+  .cx { padding-bottom: 96px; }
+  .cx-grid { grid-template-columns: minmax(0, 1fr); }
+  .cx-panel { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 40; max-height: 72vh; overflow: auto; display: block; padding: 0 14px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); border: 1px solid var(--line-strong); border-bottom: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -12px 34px rgba(0,0,0,.45); }
+  .cx-sum { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 96px 12px 0; background: none; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .cx-sum-t { flex: 1; font-size: 13px; color: var(--ink-soft); font-weight: 600; }
+  .cx-sum b { font-family: var(--serif); font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .cx-sum em { font-style: normal; font-size: 13px; color: var(--ink-faint); }
+  .cx-sum::after { content: ''; width: 8px; height: 8px; border-right: 1.5px solid var(--ink-soft); border-bottom: 1.5px solid var(--ink-soft); transform: rotate(225deg) translateY(2px); transition: transform .2s; }
+  .cx-panel.open .cx-sum::after { transform: rotate(45deg) translateY(-2px); }
+  .cx-body { display: none; padding-bottom: 70px; }
+  .cx-panel.open .cx-body { display: grid; }
+}
