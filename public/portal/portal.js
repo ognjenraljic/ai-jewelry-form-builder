@@ -1503,7 +1503,7 @@ function leadsView(resultsOnly = false) {
     const photos = l.photos.map((p) => `<figure><img src="${media(p.key)}" alt="${esc(p.label)}" width="64" height="64" loading="lazy" data-zoom tabindex="0" /><figcaption>${esc(p.label)}</figcaption></figure>`).join('');
     // Izmjene koje je kupac tražio: sličica nosi broj, a cijeli tekst stoji ispod (ranije se vidio samo početak).
     const capOf = (r, k) => (k === 0 ? 'First render' : r.tweak ? `Change ${k}: ${r.tweak}` : `Render ${k + 1}`);
-    const strip = l.renders.length > 1 ? l.renders.map((r, k) => `<figure><img src="${esc(r.url)}" alt="${esc(capOf(r, k))}" data-caption="${esc(capOf(r, k))}" width="64" height="64" loading="lazy" data-zoom tabindex="0" /><figcaption>${k === 0 ? 'First render' : r.tweak ? `Change ${k}` : `Render ${k + 1}`}</figcaption>${genTime(r.ms)}</figure>`).join('') : '';
+    // Renderi su u slideru u lijevoj koloni (29.11.2026); ovdje ostaju samo fotografije kupca.
     const changes = l.renders.map((r, k) => (k && r.tweak ? `<li><b>Change ${k}</b>${esc(r.tweak)}</li>` : '')).join('');
     const sel = `<select class="status-sel s-${esc(l.status)}" data-lead-status="${esc(l.id)}" aria-label="Status of ${esc(l.name)}" ${readOnly() ? 'disabled title="Admin view is read-only. The client changes the status in their own portal."' : ''}>${STATUSES.map(([v, t]) => `<option value="${v}" ${l.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     return `${head}
@@ -1518,7 +1518,7 @@ function leadsView(resultsOnly = false) {
           ${specSheet(l.details)}
           ${l.vision ? `<p class="vision">"${esc(l.vision)}"</p>` : ''}
           ${flowBox(l, flowOf(l.id), { esc })}
-          <div class="thumbs">${strip}${photos}</div>
+          ${photos ? `<div class="thumbs">${photos}</div>` : ''}
           ${changes ? `<div class="changes"><p class="changes-title">Changes the customer asked for</p><ol>${changes}</ol></div>` : ''}
           ${tagsRow(l)}
           <label class="lead-note"><span class="sr-only">Note</span><textarea class="in" rows="1" data-lead-note="${esc(l.id)}" placeholder="Add a note (quote sent, follow up Friday…)" ${readOnly() ? 'disabled' : ''}>${esc(l.note)}</textarea></label>
