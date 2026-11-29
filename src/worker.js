@@ -2732,10 +2732,16 @@ async function attentionOf(env, client, d, now) {
   const items = [];
   const quoReady = quoReadyOf(q);
   const opt = quoReady ? await optoutSet(env, client.id) : new Set();
+  // Zadnji uspješan SMS preko Quo-a po leadu (30.11.2026): GHL SMS koji je pao je riješen ako je kupac POSLIJE toga
+  // dobio bilo koji SMS preko Quo-a (npr. "Not opened" sa linkom), pa stavka sama nestaje.
+  const lastQuo = new Map((await env.DB.prepare(`SELECT lead_id, MAX(at) AS at FROM ghl_events WHERE client_id = ? AND channel = 'quo' AND status = 'sent' AND lead_id IS NOT NULL AND at > ? GROUP BY lead_id`)
+    .bind(client.id, now - ATTN_MS - 864e5).all()).results.map((x) => [x.lead_id, Number(x.at) || 0]));
   for (const r of rows) {
     if (dismissed.has(r.id)) continue;
     const dl = parseDelivery(r.delivery);
     if (dl.resentVia) continue; // poslano ponovo preko Quo-a: više ne traži pažnju
+    const badK = badOf(dl);
+    if (r.channel !== 'quo' && badK.length && badK.every((k) => k === 'sms') && (lastQuo.get(r.lead_id) || 0) > r.at) continue;
     const h = rowHealth(r, dl, now, quoReady);
     if (!h) continue;
     const canResend = !resendBlock(r, dl, { quoReady, phone: r.phone, consent: parseJson(r.consent), optedOut: opt.has(toE164(r.phone)) });
@@ -3117,14 +3123,15 @@ async function workflowsView(env, client, origin, at = 0) {
   const ghlOn = g.enabled === true && ghlConnected;
   const quoReady = !!(q.key && (q.fromId || q.from));
   const [wf, conn] = ghlOn ? await Promise.all([refreshWf(env, client, d), refreshConn(env, client, d)]) : [g.wf || null, g.conn || null];
-  const rows = (await env.DB.prepare(`SELECT ev, channel, status, at, acked_at, error FROM ghl_events WHERE client_id = ? AND at > ? AND ev != 'test' ORDER BY at DESC LIMIT 5000`).bind(client.id, now - 30 * 864e5).all()).results;
+  const rows = (await env.DB.prepare(`SELECT ev, channel, status, at, acked_at, error, delivery FROM ghl_events WHERE client_id = ? AND at > ? AND ev != 'test' ORDER BY at DESC LIMIT 5000`).bind(client.id, now - 30 * 864e5).all()).results;
   const agg = {};
   const counts = { sent7: 0, sent30: 0, failed30: 0, holdout30: 0 };
   for (const r of rows) {
     const a = (agg[r.ev] ||= { sent7: 0, sent30: 0, failed30: 0, lastAt: 0, last: { ghl: null, quo: null } });
     const ch = r.channel === 'quo' ? 'quo' : 'ghl';
     if (r.status === 'sent') { a.sent30++; counts.sent30++; if (r.at > now - 7 * 864e5) { a.sent7++; counts.sent7++; } }
-    if (r.status === 'failed') { a.failed30++; counts.failed30++; }
+    // "Failed" broji i poruke koje je GHL ili operater primio pa nisu stigle (30.11.2026), ne samo one koje sistem nije predao.
+    if (r.status === 'failed' || (r.status === 'sent' && badOf(parseDelivery(r.delivery)).length)) { a.failed30++; counts.failed30++; }
     if (r.status === 'holdout') counts.holdout30++;
     if (r.status === 'sent' || r.status === 'failed') { a.lastAt = Math.max(a.lastAt, r.at); if (!a.last[ch]) a.last[ch] = r; }
   }
