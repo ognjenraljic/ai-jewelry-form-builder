@@ -309,7 +309,7 @@ async function createLead(request, env, ctx) {
 
   // Limit po mreži, atomično: upit se upiše samo ako mreža nije prešla limit u zadnjem satu.
   const net = ipNet(request);
-  const limit = env.DEV_MODE === '1' ? 100 : LEADS_PER_IP_HOUR;
+  const limit = env.DEV_MODE === '1' ? 1000 : LEADS_PER_IP_HOUR;
   const id = rid(12);
   const token = rid(24);
   const ins = await env.DB.prepare(
