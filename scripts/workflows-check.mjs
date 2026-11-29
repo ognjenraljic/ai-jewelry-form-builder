@@ -412,7 +412,8 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   ok(l2b.quoteSend.sent.at === sq.body.quoteSend.sent.at && !l2b.quoteSend.toApprove && l2b.firstReplyAt > 0, 'lead: quotes.sent postavljen, više ne čeka odobrenje, first reply upisan');
   // offer_unopened ide 4 h poslije sent.at
   const sentAt = l2b.quoteSend.sent.at;
-  await sweep(dayTime(sentAt + 3 * HR));
+  // Bez dayTime: tačno 3 h poslije slanja (dayTime bi noću pomjerio sat na 10:00, što može biti poslije 4 h).
+  await sweep(sentAt + 3 * HR);
   ok(!histFor((await G.wf()).body, 'offer_unopened').some((h) => h.name === 'Hal Approve'), 'offer_unopened ne ide prije 4 h poslije slanja');
   await sweep(dayTime(sentAt + 4 * HR + 5 * 60_000));
   ok(histFor((await G.wf()).body, 'offer_unopened').some((h) => h.name === 'Hal Approve' && h.status === 'sent'), 'offer_unopened ide 4 h poslije sent.at (ne poslije picked.at)');

@@ -478,7 +478,7 @@ function attentionCard(d) {
     const who = [it.name, it.step, it.channel === 'quo' ? 'Quo text' : 'GoHighLevel'].filter(Boolean).join(' · ');
     return `${head}<li class="wf-ai is-${C.esc(it.kind)}">
       <div class="wf-ai-main">
-        <div class="wf-ai-head"><b>${C.esc(it.title)}</b><time>${C.esc(fmt(it.at))}</time></div>
+        <div class="wf-ai-head"><span class="wf-ai-sev is-${it.kind === 'noack' || it.kind === 'scope' ? 'warn' : 'bad'}">${it.kind === 'noack' || it.kind === 'scope' ? 'Check' : 'Failed'}</span><b>${C.esc(it.title)}</b><time>${C.esc(fmt(it.at))}</time></div>
         <p class="wf-ai-who">${C.esc(who)}</p>
         <p class="wf-ai-why">${C.esc(it.reason)}</p>
         ${it.fix ? `<p class="wf-ai-fix"><b>How to fix</b> ${C.esc(it.fix)}</p>` : ''}
