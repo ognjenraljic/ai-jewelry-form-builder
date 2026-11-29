@@ -179,6 +179,15 @@ export function dayStart(ymd, tz) {
   return guess - off * H;
 }
 
+// Kad poruka stvarno izlazi: ako je kupčev sat van dozvoljenog prozora, prvi sljedeći minut kad prozor otvori (za prikaz "Next up").
+export function sendTime(ev, t, tz) {
+  if (inWindow(ev, t, tz)) return t;
+  let x = t;
+  for (let i = 0; i < 100 && !inWindow(ev, x, tz); i++) x += 15 * M;
+  for (let i = 0; i < 15 && inWindow(ev, x - M, tz) && x - M > t; i++) x -= M;
+  return x;
+}
+
 // Koji su događaji sada za slanje: u svom roku, u dozvoljenom satu, poslije uključenja i još neposlati.
 // done(key) = true ako je već poslat (ili je u kontrolnoj grupi / pokušan 3 puta).
 export function dueNow(list, { now = Date.now(), since = 0, tz = 'UTC', done = () => false } = {}) {

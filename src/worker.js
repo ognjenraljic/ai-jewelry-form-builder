@@ -21,7 +21,7 @@ import { areaOf } from '../public/area-codes.js';
 import { ghlPublic, sealGhlToken, openGhlToken, validLocationId, validPit, ghlPipelines, guessStages, ghlPushLead, ghlPushStatus, ghlPushTags, GHL_STATUSES, GHL_BASE, oppName, ghlRenameOpp, guessOrderStages, ghlUsers, ghlPushOrder, ghlPushOrderStage, ghlReadOrderStage, prodReady, ORDER_KEYS,
   ghlCalendars, ghlFreeSlots, ghlBookAppointment, ghlCancelAppointment, ghlAddNote, ghlEnsureContact, ghlSetAddress, ghlSendSms, hookPayload,
   ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret } from './ghl.js';
-import { localHour, EVENTS, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
+import { sendTime, localHour, EVENTS, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
 import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
 import { QUO_BASE, sealQuoKey, openQuoKey, quoNumbers, quoSend, quoCreateWebhook, quoDeleteWebhook, toE164, isUsNumber, maskPhone, STOP_WORDS, START_WORDS, verifyQuoSignature } from './quo.js';
 import { KINDS, KIND_LABEL, TIMEZONES, bookingSettings, cleanBooking, kindsOn, nativeSlots, ghlSlotsToDays, zonedToUtc, zonedYmd, addDays, whenText, icsFor, cleanFulfillment, fulfillmentText, depositLink } from './booking.js';
@@ -1927,6 +1927,7 @@ async function portalApi(request, env, p, secure, ctx) {
       env.DB.prepare(`SELECT fl.* FROM films fl JOIN leads l ON l.id = fl.lead_id JOIN forms f ON f.id = l.form_id
           WHERE f.client_id = ? AND l.created_at < ? AND l.created_at >= ? AND fl.status IN ('ok', 'pending') ORDER BY fl.created_at`).bind(client.id, before, oldest).all(),
     ]).then(([r, f]) => [r.results, f.results]) : [[], []];
+    const flowSums = await flowSummaries(env, client, parseJson(client.data), qst, pageLeads).catch((e) => { console.error('flow summary', e.message); return new Map(); });
     const counts = Object.fromEntries(countRows.results.map((r) => [r.s, r.n]));
     const pieces = Object.fromEntries(pieceRows.results.filter((r) => r.t).map((r) => [String(r.t), r.n]));
     const days = {};
@@ -1956,7 +1957,7 @@ async function portalApi(request, env, p, secure, ctx) {
           id: l.id, ref: leadRef(l.lead_no), source: l.source || null, formId: l.form_id, form: forms[l.form_id]?.name || l.form_id, name: l.name, email: l.email, phone: l.phone, created_at: l.created_at,
           status: l.status || 'new', note: l.note || '', archivedAt: l.archived_at || null, tags: parseTags(l.tags), quotes: leadQuotes(l.quotes), quoteSend: quoteSendView(l, qst, qch), page: pageInfo(l), sms: smsState(l.consent),
           alertedAt: l.alerted_at || null, autoSentAt: l.auto_sent_at || null, firstReplyAt: l.first_reply_at || null,
-          order: orderView(l.order_no, l.order_data), prodBoard: ghlOrderInfo(l.ghl_order),
+          order: orderView(l.order_no, l.order_data), prodBoard: ghlOrderInfo(l.ghl_order), flow: flowSums.get(l.id) || null,
           ...leadBookingInfo(l, bcfg),
           vision: a.vision || '', details: leadDetails(forms[l.form_id], a), answers: pricingAnswers(a),
           photos: [
@@ -2043,6 +2044,13 @@ async function portalApi(request, env, p, secure, ctx) {
     if (type === 'quote_copied') await markReply(env, lead.id);
     return json({ ok: true });
   }
+  // Workflow box na kartici leada (29.11.2026): šta je kupac dobio, tok koraka i sljedeća poruka. Admin pregled smije čitati.
+  if ((lm = p.match(/^\/api\/portal\/leads\/([a-z0-9]+)\/flow$/)) && request.method === 'GET') {
+    const devAt = env.DEV_MODE === '1' ? Number(new URL(request.url).searchParams.get('at')) || 0 : 0;
+    const fresh = (await env.DB.prepare('SELECT data FROM clients WHERE id = ?').bind(client.id).first())?.data || client.data;
+    const f = await leadFlow(env, { ...client, data: fresh }, lm[1], devAt || Date.now());
+    return f ? json(f) : json({ error: 'Not found' }, 404);
+  }
   // Approve & send (28.11.2026): pregled onoga što će kupac dobiti, pa slanje prve ponude.
   if ((lm = p.match(/^\/api\/portal\/leads\/([a-z0-9]+)\/send-quote(\/preview)?$/))) {
     if (lm[2]) {
@@ -2057,7 +2065,7 @@ async function portalApi(request, env, p, secure, ctx) {
     const row = await notifyRow(env, lm[1]);
     const d2 = parseJson(row.client_data);
     const st2 = autoOf(d2);
-    return json({ ok: true, quoteSend: quoteSendView(row, st2, quoteChannelsLite(d2, st2)), note: r.delivery?.error || null });
+    return json({ ok: true, quoteSend: quoteSendView(row, st2, quoteChannelsLite(d2, st2)), status: row.status || 'new', note: r.delivery?.error || null });
   }
   // Status i bilješka upita (zlatar prati šta je uradio); admin pregled ne mijenja podatke klijenta.
   if ((lm = p.match(/^\/api\/portal\/leads\/([a-z0-9]+)$/)) && request.method === 'PATCH') {
@@ -2840,7 +2848,194 @@ async function quoResend(env, client, rowId, preview, now = Date.now()) {
     .bind(newId, client.id, row.lead_id, row.appt_id || null, row.ev, row.tag || null, now, maskPhone(to), text, out.id || null).run();
   await env.DB.prepare(`UPDATE ghl_events SET delivery = json_set(delivery, '$.resentVia', json(?)) WHERE id = ?`).bind(JSON.stringify({ channel: 'quo', at: now, id: newId }), row.id).run();
   await quoNote(env, client.id, true);
+  await markContacted(env, client, lead.id, now);
   return { status: 200 };
+}
+
+// Jedan red istorije (tab Workflows i Workflow box na kartici leada).
+function historyItem(r, now, { quoReady, optSet, rows }) {
+  const dl = parseDelivery(r.delivery);
+  const h = r.ev === 'test' ? null : rowHealth(r, dl, now, quoReady);
+  return {
+    id: r.id, ev: r.ev, tag: r.tag, at: r.at, status: r.status, error: r.error || null, channel: r.channel === 'quo' ? 'quo' : 'ghl', target: r.target || '', body: r.body || '', ackedAt: r.acked_at || null,
+    name: r.name || '', email: r.email || '', ref: leadRef(r.lead_no), step: r.ev === 'test' ? 'Test message' : STEP_INFO[r.ev]?.name || r.ev, group: EVENTS[r.ev]?.[1] || '',
+    show: r.ev === 'test' ? null : rowShow(r, dl, now), fix: h?.fix || null, reason: h?.reason || null, canRetry: r.ev === 'test' ? false : canRetryRow(r, dl) && !rows.some((x) => x.lead_id === r.lead_id && x.ev === r.ev && x.status === 'sent' && x.at > r.at), timeline: r.ev === 'test' ? [] : rowTimeline(r, dl, now, r.qby),
+    canResend: r.ev !== 'test' && !resendBlock(r, dl, { quoReady, phone: r.phone, consent: parseJson(r.consent), optedOut: optSet.has(toE164(r.phone)) }), resentVia: dl.resentVia ? { channel: 'quo', at: dl.resentVia.at, id: dl.resentVia.id } : null,
+    delivery: { sms: dl.sms ? { status: dl.sms.status, error: dl.sms.error || '' } : null, email: dl.email ? { status: dl.email.status, error: dl.email.error || '' } : null, none: !!dl.none },
+  };
+}
+
+// ---------- Workflow box na kartici leada (29.11.2026) ----------
+// Šta je kupac stvarno dobio i šta slijedi, za jednog leada. "Next up" koristi isti kod kao sweep (collectAutoJobs), samo bez slanja.
+const MAIN_FLOW = ['quote_ready', 'offer_first', 'offer_24h', 'offer_final', 'offer_expired', 'offer_closeout'];
+const FLOW_NAME = { offer_first: 'Opened or not' };
+// Poslato kupcu: SMS i mejlovi koji su stvarno otišli (ili pali). GHL red nosi stvarnu isporuku (delivery); dok je nepoznata, broji se kao "preko GHL-a".
+function deliveryCounts(rows) {
+  const c = { texts: 0, emails: 0, ghl: 0, failed: 0 };
+  for (const r of rows) {
+    if (r.ev === 'test' || r.ev === 'refresh_moved') continue;
+    if (r.status === 'failed') { c.failed++; continue; }
+    if (r.status !== 'sent') continue;
+    if (r.channel === 'quo') { c.texts++; continue; }
+    const dl = parseDelivery(r.delivery);
+    const bad = badOf(dl);
+    let known = false;
+    for (const [k, key] of [['sms', 'texts'], ['email', 'emails']]) {
+      if (!dl[k]) continue;
+      known = true;
+      if (bad.includes(k)) c.failed++; else c[key]++;
+    }
+    if (!known && !dl.none) c.ghl++;
+  }
+  return c;
+}
+const rowDone = (x) => !!x && (x.status !== 'failed' || Number(x.tries) >= 3);
+// Sljedeći poslovi za jednog leada: iz jobs (collectAutoJobs), minus poslato, ugašeni koraci, bez kanala; vrijeme = kad izlazi (dnevni prozor kupca).
+function pendingFlowJobs(jobs, evRows, st, ch, now) {
+  const byId = new Map(evRows.map((r) => [r.id, r]));
+  const since = st.since || 0;
+  return jobs
+    .filter((j) => j.ev !== 'refresh_moved' && !st.disabled[j.ev] && (ch.conf || (ch.quo && DEFAULT_TEMPLATES[j.ev])) && !rowDone(byId.get(j.key)) && j.at >= since && now <= j.until)
+    .map((j) => ({ ...j, sendAt: sendTime(j.ev, Math.max(j.at, now), j.tz) }))
+    .filter((j) => j.sendAt <= j.until)
+    .sort((a, b) => a.sendAt - b.sendAt);
+}
+// Kojim putem ide poruka tom kupcu: SMS preko Quo-a, GHL tok, ili mejl umjesto SMS-a kad nema pristanka.
+function flowVia(ev, row, ch) {
+  const consent = parseJson(row.consent, {});
+  if (ch.quo && DEFAULT_TEMPLATES[ev]) {
+    const ok = (STEP_INFO[ev].mkt ? consent.mkt : consent.sms) && toE164(row.phone);
+    if (ok) return { via: 'SMS · Quo', note: '' };
+    return ch.conf ? { via: 'Email · GHL', note: 'No SMS consent, so it goes by email' } : { via: null, note: 'No SMS consent and no email channel: nothing will go out' };
+  }
+  return ch.conf ? { via: 'GHL workflow', note: '' } : { via: null, note: 'No channel connected' };
+}
+const nextView = (j, row, ch, now) => ({ ev: j.ev, name: STEP_INFO[j.ev]?.name || j.ev, at: j.sendAt, due: j.at <= now && j.sendAt - now < 60_000, ...flowVia(j.ev, row, ch) });
+// Kompaktni sažetak za listu leadova: brojevi, zadnji korak, sljedeći korak (jedan grupisan upit + jedan skup poslova za cijelu stranicu).
+async function flowSummaries(env, client, d, st, rows, now = Date.now()) {
+  const out = new Map();
+  const ids = rows.map((r) => r.id);
+  if (!ids.length) return out;
+  const ev = (await env.DB.prepare(`SELECT id, lead_id, ev, status, tries, channel, at, delivery FROM ghl_events WHERE client_id = ? AND lead_id IN (${ids.map(() => '?').join(',')}) AND ev != 'test' ORDER BY at DESC LIMIT 1500`).bind(client.id, ...ids).all()).results;
+  const by = new Map();
+  for (const r of ev) (by.get(r.lead_id) || by.set(r.lead_id, []).get(r.lead_id)).push(r);
+  let jobsBy = new Map();
+  let ch = { conf: false, quo: false };
+  if (st.on) {
+    const conf = await ghlConfig(env, client);
+    const quo = st.texts === 'quo' ? await quoConfig(env, client) : null;
+    ch = { conf: !!conf, quo: !!quo };
+    if (conf || quo) {
+      const { jobs } = await collectAutoJobs(env, client, d, st, now, ids).catch(() => ({ jobs: [] }));
+      for (const j of jobs) (jobsBy.get(j.lead) || jobsBy.set(j.lead, []).get(j.lead)).push(j);
+    }
+  }
+  for (const r of rows) {
+    const mine = by.get(r.id) || [];
+    const c = deliveryCounts(mine);
+    const last = mine.find((x) => x.status === 'sent' || x.status === 'failed');
+    const next = pendingFlowJobs(jobsBy.get(r.id) || [], mine, st, ch, now)[0];
+    const qs = parseJson(r.quotes);
+    const status = r.status || 'new';
+    const stop = next ? '' : !st.on ? 'Automations off' : status === 'won' ? 'Stopped: Won' : status === 'lost' ? 'Stopped: Lost' : parseJson(r.deposit).paidAt ? 'Stopped: deposit paid'
+      : qs.sent?.at && Number(parseJson(r.page).repliedAt) > Number(qs.sent.at) ? 'Stopped: customer replied' : '';
+    out.set(r.id, { ...c, tz: bookingSettings(d.booking).tz, stop, last: last ? { ev: last.ev, step: STEP_INFO[last.ev]?.name || last.ev, at: last.at, failed: last.status === 'failed' } : null, next: next ? { ev: next.ev, step: STEP_INFO[next.ev]?.name || next.ev, at: next.sendAt } : null });
+  }
+  return out;
+}
+// Cijeli tok jednog leada: traka koraka, poruke, sljedeća poruka i razlog zašto je nema.
+async function leadFlow(env, client, leadId, now = Date.now()) {
+  const d = parseJson(client.data);
+  const st = autoOf(d);
+  const row = await env.DB.prepare(`SELECT l.*, f.data AS form_data, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.id = ? AND f.client_id = ?`).bind(leadId, client.id).first();
+  if (!row) return null;
+  const conf = st.on ? await ghlConfig(env, client) : null;
+  const quo = st.on && st.texts === 'quo' ? await quoConfig(env, client) : null;
+  const ch = { conf: !!conf, quo: !!quo };
+  const storeTz = bookingSettings(d.booking).tz;
+  const evRows = (await env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.tries, e.channel, e.target, e.body, e.acked_at, e.ext_id, e.delivery, e.lead_id, e.appt_id, l.name, l.email, l.lead_no, l.phone, l.consent, json_extract(l.quotes, '$.sent.by') AS qby
+      FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.client_id = ? AND e.lead_id = ? AND e.ev != 'test' ORDER BY e.at DESC LIMIT 80`).bind(client.id, leadId).all()).results;
+  const byId = new Map(evRows.map((r) => [r.id, r]));
+  const pg = parseJson(row.page);
+  const qs = parseJson(row.quotes);
+  const pricing = d.pricing || {};
+  const tz = validTz(pg.tz) || storeTz;
+  const tl = offerTimeline({ pricing, quotes: qs, lead: { createdAt: row.created_at } }, now);
+  const sentAt = Number(qs.sent?.at) || 0;
+  const paid = !!parseJson(row.deposit).paidAt;
+  const booked = !!(await env.DB.prepare(`SELECT 1 AS x FROM appointments WHERE lead_id = ? AND status IN ('booked', 'done') LIMIT 1`).bind(leadId).first());
+  const replied = Number(pg.repliedAt) >= tl.from && Number(pg.repliedAt) > 0;
+  const status = row.status || 'new';
+  // Zašto poruke za ponudu staju (ako staju).
+  const stop = row.archived_at ? 'Archived' : !st.on ? 'Automations are off' : st.offer === false ? 'Quote follow-ups are turned off' : status === 'won' ? 'Stopped: marked Won' : status === 'lost' ? 'Stopped: marked Lost'
+    : paid ? 'Stopped: deposit paid' : replied ? 'Stopped: customer replied' : booked ? 'Stopped: customer booked' : '';
+  let jobs = [];
+  if (st.on && (conf || quo)) jobs = (await collectAutoJobs(env, client, d, st, now, [leadId])).jobs;
+  const pending = pendingFlowJobs(jobs, evRows, st, ch, now);
+  const nextJob = row.archived_at ? null : pending[0] || null;
+  // Traka: koraci ponude kako ih tok planira (bez zaustavljanja), pa stanje svakog iz stvarnih redova.
+  const plan = offerEvents({ tl, leadId, views: pg.views || 0, clicks: [], paid: false, booked: false, replied: 0 });
+  const planBy = (ev) => plan.find((e) => (ev === 'offer_first' ? e.key.startsWith('offer_first:') : e.ev === ev));
+  const stateOf = (ev, job, label) => {
+    const r = job ? byId.get(job.key) : null;
+    const name = label || STEP_INFO[ev]?.name || ev;
+    if (r?.status === 'sent') return { ev: r.ev, name: STEP_INFO[r.ev]?.name || name, state: 'done', at: r.at };
+    if (r?.status === 'failed') return { ev: r.ev, name: STEP_INFO[r.ev]?.name || name, state: 'bad', at: r.at, note: r.error || 'Failed' };
+    if (r?.status === 'holdout') return { ev, name, state: 'skip', at: r.at, note: 'Control group' };
+    if (r?.status === 'skipped') return { ev, name, state: 'skip', at: r.at, note: r.error || 'Skipped' };
+    if (job && st.disabled[job.ev]) return { ev, name, state: 'off', note: 'Step turned off' };
+    if (stop && !(nextJob && nextJob.key === job?.key)) return { ev, name, state: 'skip', note: stop };
+    if (job && nextJob && nextJob.key === job.key) return { ev: job.ev, name: STEP_INFO[job.ev]?.name || name, state: 'next', at: nextJob.sendAt };
+    if (job && now > job.until) return { ev, name, state: 'skip', note: 'Missed its time' };
+    return { ev, name, state: 'pending', at: job && sentAt ? sendTime(job.ev, Math.max(job.at, now), tz) : null };
+  };
+  const steps = [];
+  const qJob = sentAt ? { ev: 'quote_ready', key: `quote_ready:${leadId}:${sentAt}`, at: sentAt, until: sentAt + 48 * 3600_000 } : null;
+  if (qJob) {
+    const q = stateOf('quote_ready', qJob);
+    steps.push(q.state === 'pending' || q.state === 'skip' ? { ...q, state: 'done', at: sentAt, note: '' } : q);
+  } else if (qs.picked) steps.push({ ev: 'quote_ready', name: 'Quote sent', state: stop ? 'skip' : 'next', at: null, note: stop || (st.quoteMode === 'auto' ? 'Goes out automatically' : 'Waiting for your approval') });
+  else steps.push({ ev: 'quote_ready', name: 'Quote sent', state: 'pending', at: null, note: 'No quote yet' });
+  for (const ev of MAIN_FLOW.slice(1)) {
+    const job = planBy(ev);
+    if (!job) continue;
+    const real = jobs.find((j) => j.key === job.key) || job;
+    const label = ev === 'offer_first' ? (job.ev === 'offer_unopened' ? 'Not opened' : 'Opened, no deposit') : null;
+    const stt = stateOf(job.ev, sentAt ? { ...real, tz } : null, label);
+    steps.push(sentAt ? stt : { ev: job.ev, name: label || STEP_INFO[job.ev].name, state: stop === 'Automations are off' ? 'off' : 'pending', at: null });
+  }
+  // Posebni koraci koji su se desili ili su zakazani: klik na depozit, nova cijena, termini, narudžba, recenzija.
+  const extra = [];
+  const seenEx = new Set();
+  for (const r of [...evRows].reverse()) {
+    if (MAIN_FLOW.includes(r.ev) || ['offer_unopened', 'offer_saved', 'refresh_moved'].includes(r.ev) || seenEx.has(r.id)) continue;
+    seenEx.add(r.id);
+    extra.push({ ev: r.ev, name: STEP_INFO[r.ev]?.name || r.ev, state: r.status === 'sent' ? 'done' : r.status === 'failed' ? 'bad' : 'skip', at: r.at, note: r.status === 'sent' ? '' : r.error || (r.status === 'holdout' ? 'Control group' : '') });
+  }
+  for (const j of pending) {
+    if (MAIN_FLOW.includes(j.ev) || ['offer_unopened', 'offer_saved'].includes(j.ev) || byId.has(j.key)) continue;
+    extra.push({ ev: j.ev, name: STEP_INFO[j.ev]?.name || j.ev, state: nextJob && nextJob.key === j.key ? 'next' : 'pending', at: j.sendAt });
+  }
+  extra.sort((a, b) => (a.at || 1e15) - (b.at || 1e15));
+  // Sljedeća poruka ili razlog zašto je nema.
+  let reason = '';
+  if (!nextJob) {
+    const left = steps.some((s) => s.state === 'pending');
+    reason = row.archived_at ? 'This lead is archived.'
+      : !st.on ? 'Automations are off, so nothing is sent.'
+      : !conf && !quo ? 'No channel is connected (GoHighLevel or Quo).'
+      : !sentAt && qs.picked ? (quoteBlock(st, { ghl: !!conf, quo: !!quo }, qs, false) || (st.quoteMode === 'auto' ? 'The quote goes out by itself soon.' : 'Waiting for your approval. Nothing is sent before you tap Approve & send.'))
+      : !sentAt ? 'No quote yet, so no messages are planned.'
+      : stop ? `${stop}.`
+      : st.disabled.quote_ready ? 'The Quote sent step is turned off.'
+      : left ? 'The next step is turned off or has no channel.'
+      : Date.now() - row.created_at > 25 * 864e5 && !jobs.length ? 'This quote is too old for automatic messages.'
+      : 'All steps are done.';
+  }
+  const messages = evRows.map((r) => historyItem(r, now, { quoReady: !!quo, optSet: new Set(), rows: evRows })).map((h) => ({
+    id: h.id, ev: h.ev, step: h.step, at: h.at, status: h.status, channel: h.channel, show: h.show, timeline: h.timeline, reason: h.reason || h.error || '', body: String(h.body || '').slice(0, 320), target: h.target,
+  }));
+  return { id: leadId, status, now, tz: storeTz, counts: deliveryCounts(evRows), steps, extra: extra.slice(0, 10), messages, next: nextJob ? nextView(nextJob, row, ch, now) : null, reason, on: !!st.on, stop };
 }
 
 const STATE_RANK = { error: 0, warn: 1, not_connected: 2, waiting: 3, published: 4, live: 5 };
@@ -2934,17 +3129,7 @@ async function workflowsView(env, client, origin, at = 0) {
     },
     flows,
     connections: await connectionsView(env, client, d, { ghlConnected, ghlOn, conn, st, now }),
-    history: hist.map((r) => {
-      const dl = parseDelivery(r.delivery);
-      const h = r.ev === 'test' ? null : rowHealth(r, dl, now, quoReady);
-      return {
-        id: r.id, ev: r.ev, tag: r.tag, at: r.at, status: r.status, error: r.error || null, channel: r.channel === 'quo' ? 'quo' : 'ghl', target: r.target || '', body: r.body || '', ackedAt: r.acked_at || null,
-        name: r.name || '', email: r.email || '', ref: leadRef(r.lead_no), step: r.ev === 'test' ? 'Test message' : STEP_INFO[r.ev]?.name || r.ev, group: EVENTS[r.ev]?.[1] || '',
-        show: r.ev === 'test' ? null : rowShow(r, dl, now), fix: h?.fix || null, reason: h?.reason || null, canRetry: r.ev === 'test' ? false : canRetryRow(r, dl) && !hist.some((x) => x.lead_id === r.lead_id && x.ev === r.ev && x.status === 'sent' && x.at > r.at), timeline: r.ev === 'test' ? [] : rowTimeline(r, dl, now, r.qby),
-        canResend: r.ev !== 'test' && !resendBlock(r, dl, { quoReady, phone: r.phone, consent: parseJson(r.consent), optedOut: histOpt.has(toE164(r.phone)) }), resentVia: dl.resentVia ? { channel: 'quo', at: dl.resentVia.at, id: dl.resentVia.id } : null,
-        delivery: { sms: dl.sms ? { status: dl.sms.status, error: dl.sms.error || '' } : null, email: dl.email ? { status: dl.email.status, error: dl.email.error || '' } : null, none: !!dl.none },
-      };
-    }),
+    history: hist.map((r) => historyItem(r, now, { quoReady, optSet: histOpt, rows: hist })),
     attention,
     counts,
     meta: { templateVars: TEMPLATE_VARS, example: exampleVars(store), store, now, tz: bookingSettings(d.booking).tz || 'America/Denver' },
@@ -4866,26 +5051,25 @@ async function autoSweep(env, now = Date.now()) {
   for (const c of clients) await autoClient(env, c, now).catch((e) => console.error('auto', c.id, e.message));
   await approvalReminders(env, now).catch((e) => console.error('approval reminders', e.message));
 }
-const AUTO_MAX = 25;
-async function autoClient(env, client, now) {
-  const d = parseJson(client.data);
-  const st = autoOf(d);
-  if (!st.on) return;
-  // Kanali: GHL (tag + polja) kad je povezan i uključen; Quo (SMS iz našeg Workera) kad je izabran i povezan.
-  const conf = await ghlConfig(env, client);
-  const quo = st.texts === 'quo' ? await quoConfig(env, client) : null;
-  if (!conf && !quo) return;
+// Poslovi automatskih poruka (ponuda, termini, preuzimanje i recenzija) za radnju; onlyLeads = samo ti leadovi (jedan: Workflow box na kartici; stranica leada: sažetak).
+// Isto što koristi sweep, bez slanja i bez provjere šta je već poslato.
+async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
   const storeTz = bookingSettings(d.booking).tz;
   const pricing = d.pricing || {};
+  const ids = onlyLeads ? [].concat(onlyLeads).slice(0, 60) : null;
+  if (ids && !ids.length) return { jobs: [], leads: new Map() };
+  const ph = ids ? ids.map(() => '?').join(',') : '';
+  const only = ids ? ` AND l.id IN (${ph})` : '';
+  const onlyArg = ids || [];
   const SEL = `SELECT l.*, f.data AS form_data, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE f.client_id = ? AND l.archived_at IS NULL`;
   const leads = new Map();
   const jobs = [];
   const since = st.since;
   // Ponuda (napuštena ponuda, A1-A5).
   if (st.offer) {
-    const rows = (await env.DB.prepare(`${SEL} AND COALESCE(l.status, 'new') NOT IN ('won', 'lost') AND l.page_key IS NOT NULL
+    const rows = (await env.DB.prepare(`${SEL}${only} AND COALESCE(l.status, 'new') NOT IN ('won', 'lost') AND l.page_key IS NOT NULL
         AND (l.created_at > ? OR json_extract(l.quotes, '$.picked.at') > ? OR json_extract(l.quotes, '$.refresh.at') > ?) ORDER BY l.created_at DESC LIMIT 400`)
-      .bind(client.id, now - 20 * 864e5, now - 20 * 864e5, now - 5 * 864e5).all()).results;
+      .bind(client.id, ...onlyArg, now - 20 * 864e5, now - 20 * 864e5, now - 5 * 864e5).all()).results;
     const withAppt = new Set((await env.DB.prepare(`SELECT DISTINCT lead_id FROM appointments WHERE client_id = ? AND status IN ('booked', 'done')`).bind(client.id).all()).results.map((r) => r.lead_id));
     for (const r of rows) {
       leads.set(r.id, r);
@@ -4903,8 +5087,8 @@ async function autoClient(env, client, now) {
   }
   // Termini (T2-T5, T7).
   if (st.appts) {
-    const appts = (await env.DB.prepare(`SELECT a.*, json_extract(a.ghl, '$.replaced') AS replaced, json_extract(a.ghl, '$.meet') AS meet FROM appointments a WHERE a.client_id = ?
-        AND ((a.status = 'booked' AND a.start_at > ? AND a.start_at < ?) OR (a.status != 'booked' AND a.updated_at > ?))`).bind(client.id, now - 3600_000, now + 8 * 864e5, now - 3 * 864e5).all()).results;
+    const appts = (await env.DB.prepare(`SELECT a.*, json_extract(a.ghl, '$.replaced') AS replaced, json_extract(a.ghl, '$.meet') AS meet FROM appointments a WHERE a.client_id = ?${ids ? ` AND a.lead_id IN (${ph})` : ''}
+        AND ((a.status = 'booked' AND a.start_at > ? AND a.start_at < ?) OR (a.status != 'booked' AND a.updated_at > ?))`).bind(client.id, ...onlyArg, now - 3600_000, now + 8 * 864e5, now - 3 * 864e5).all()).results;
     for (const a of appts) {
       if (!a.lead_id) continue;
       // Samo termini zakazani poslije paljenja Automations; stari termini ne dobijaju podsjetnike naknadno.
@@ -4917,8 +5101,8 @@ async function autoClient(env, client, now) {
   }
   // Preuzimanje i recenzija (R1-R3).
   if (st.reviews) {
-    const rows = (await env.DB.prepare(`${SEL} AND l.order_no IS NOT NULL AND (json_extract(l.order_data, '$.at.ready') > ? OR json_extract(l.order_data, '$.pickedAt') > ?)`)
-      .bind(client.id, now - 5 * 864e5, now - 120 * 864e5).all()).results;
+    const rows = (await env.DB.prepare(`${SEL}${only} AND l.order_no IS NOT NULL AND (json_extract(l.order_data, '$.at.ready') > ? OR json_extract(l.order_data, '$.pickedAt') > ?)`)
+      .bind(client.id, ...onlyArg, now - 5 * 864e5, now - 120 * 864e5).all()).results;
     for (const r of rows) {
       leads.set(r.id, r);
       const o = parseOrder(r.order_data);
@@ -4928,12 +5112,39 @@ async function autoClient(env, client, now) {
       for (const e of evs) jobs.push({ ...e, lead: r.id, tz: validTz(parseJson(r.page).tz) || storeTz });
     }
   }
+  return { jobs, leads };
+}
+const AUTO_MAX = 25;
+async function autoClient(env, client, now) {
+  const d = parseJson(client.data);
+  const st = autoOf(d);
+  if (!st.on) return;
+  // Kanali: GHL (tag + polja) kad je povezan i uključen; Quo (SMS iz našeg Workera) kad je izabran i povezan.
+  const conf = await ghlConfig(env, client);
+  const quo = st.texts === 'quo' ? await quoConfig(env, client) : null;
+  if (!conf && !quo) return;
+  const storeTz = bookingSettings(d.booking).tz;
+  const pricing = d.pricing || {};
+  const since = st.since;
+  const { jobs, leads } = await collectAutoJobs(env, client, d, st, now);
   if (!jobs.length) return;
   const seen = new Map((await env.DB.prepare('SELECT id, status, tries FROM ghl_events WHERE client_id = ? AND at > ?').bind(client.id, now - 150 * 864e5).all()).results.map((r) => [r.id, r]));
   const done = (k) => { const x = seen.get(k); return !!x && (x.status !== 'failed' || x.tries >= 3); };
   const due = jobs.filter((j) => !st.disabled[j.ev] && (conf || (quo && DEFAULT_TEMPLATES[j.ev])) && dueNow([j], { now, since, tz: j.tz, done }).length).sort((a, b) => a.at - b.at).slice(0, AUTO_MAX);
   const c = { st, conf, quo, storeTz, pricing };
   for (const j of due) await deliverAuto(env, client, c, leads.get(j.lead), j, now);
+}
+
+// New -> Contacted kad kupcu stvarno ode poruka kroz sistem (Ognjen 29.11.2026). Isto kao ručna promjena statusa; ne spušta contacted/quoted/won/lost.
+async function markContacted(env, client, leadId, now = Date.now()) {
+  try {
+    const r = await env.DB.prepare(`UPDATE leads SET status = 'contacted', status_at = ? WHERE id = ? AND (status IS NULL OR status = 'new')`).bind(now, leadId).run();
+    if (!r.meta?.changes) return false;
+    await logEvent(env, leadId, 'status', { from: 'new', to: 'contacted', auto: true }, now);
+    await markReply(env, leadId, now);
+    await ghlLeadChange(env, client, leadId, { status: 'contacted' }).catch((e) => console.error('ghl contacted', leadId, e.message));
+    return true;
+  } catch (e) { console.error('contacted', leadId, e.message); return false; }
 }
 
 // Jedan događaj kupcu: SMS preko Quo-a (ako je izabran) i/ili polja + tag u GHL-u. Koristi ga sweep i Approve & send.
@@ -4984,6 +5195,7 @@ async function deliverAuto(env, client, c, r, j, now) {
     // Quo preskočio SMS (pristanak, odjava), a GHL tag je otišao (mejl ili workflow): ostaje "sent", razlog se vidi u istoriji.
     const note = q?.status === 'skipped' ? `Text not sent: ${q.error}` : null;
     await env.DB.prepare(`UPDATE ghl_events SET status = 'sent', error = ?, channel = ? WHERE id = ?`).bind(note, sentQuo ? 'quo' : 'ghl', j.key).run();
+    if (j.ev !== 'refresh_moved') await markContacted(env, client, j.lead);
     return { status: 'sent', error: note, text: sentQuo ? 'quo' : null, ghl: ghlDone };
   } catch (e) {
     await env.DB.prepare(`UPDATE ghl_events SET status = 'failed', error = ? WHERE id = ?`).bind(String(e.message).slice(0, 300), j.key).run();

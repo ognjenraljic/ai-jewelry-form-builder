@@ -2,6 +2,7 @@ import { createLeadStore } from './leads.js';
 import { initChatbot, openChatbot, chatbotView, openTranscript, confirmLeaveChatbot } from './chatbot.js';
 import { initMetals, openMetals, metalsView } from './metals.js';
 import { initWorkflows, openWorkflows, workflowsView } from './workflows.js';
+import { flowBox, summaryFromFlow } from './leadflow.js';
 import { initCalculator, openCalculator, syncCalculator, calculatorOn } from './calculator.js';
 import { estimate, stoneLayout, applyMarket, isLive, MARKET_METALS, middleGround, LEVELS, PIECES, SUGGESTED_PRICING, GRILLZ_COLS, ICED_COLS, key as pkey, money, leadSpecFrom, isGold, isDental, rowsOf, coverLabel, specDiff, quoteBody, iceKey, iceFields, parseBudget, CHAIN_CATALOG, chainLine, chainWeight, defaultChainLine } from '/pricing.js';
 import { artFor, optionArt, styleArt } from '/option-art.js';
@@ -17,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const safe = (fn) => { try { return fn(); } catch { return null; } };
 
 const STATUSES = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
-const P = { me: null, bookings: null, leads: [], tab: 'leads', form: '', piece: '', pieces: {}, video: '', videoModels: [], status: '', q: '', next: null, counts: {}, days: {}, day: '', range: 'last14', shift: 0, loadingMore: false, loading: false, loadError: '', onboardingFlow: false, tag: '', budget: '', archivedView: false, archivedCount: 0, tagCounts: {}, budgets: {}, calView: safe(() => localStorage.getItem('jl_cal_view') === '1') || false, stats: null, statsPeriod: 'month', notif: null };
+const P = { me: null, bookings: null, leads: [], tab: 'leads', form: '', piece: '', pieces: {}, video: '', videoModels: [], status: '', q: '', next: null, counts: {}, days: {}, day: '', range: 'last14', shift: 0, loadingMore: false, loading: false, loadError: '', onboardingFlow: false, tag: '', budget: '', archivedView: false, archivedCount: 0, tagCounts: {}, budgets: {}, calView: safe(() => localStorage.getItem('jl_cal_view') === '1') || false, stats: null, statsPeriod: 'month', notif: null, flow: {}, mi: {} };
 // Kalendar je uvijek cijeli mjesec (Ognjen 24.11.2026: poslije ponovnog učitavanja je pokazivao samo zadnjih 14 dana, tri reda).
 if (P.calView) P.range = 'month';
 const day = (t) => new Date(t).toLocaleDateString('en-US', { dateStyle: 'medium' });
@@ -296,9 +297,86 @@ async function quoteSend(key) {
     const r = await api(`/api/portal/leads/${encodeURIComponent(id)}/send-quote`, { method: 'POST', body: '{}', json: true });
     l.quoteSend = r.quoteSend;
     if (!l.firstReplyAt) l.firstReplyAt = Date.now();
+    // Poruka je otišla: New prelazi u Contacted automatski (server), kartica i brojevi to pokažu odmah.
+    if (r.status && r.status !== l.status) {
+      P.counts[l.status] = Math.max(0, (P.counts[l.status] || 1) - 1); P.counts[r.status] = (P.counts[r.status] || 0) + 1;
+      l.status = r.status;
+      leadStore.update(id, { status: r.status, quoteSend: r.quoteSend }, P.counts);
+    }
+    api(`/api/portal/leads/${encodeURIComponent(id)}/flow`).then((F) => { l.flow = summaryFromFlow(F); const S = flowOf(id); if (S.open) { S.data = F; } if (P.tab === 'leads') swapFlow(id); }).catch(() => {});
   } catch (err) { JLUI.alert(err.message); }
   renderCalc(id);
   render();
+}
+
+// Mediji leada lijevo (29.11.2026): renderi (najnoviji prvi), pa videi, u jednom okviru; više od jednog = strelice, tačkice, prevlačenje.
+const CHEV = ['<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg>', '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>'];
+function mediaBox(l) {
+  const n = l.renders.length;
+  const last = l.renders[n - 1];
+  const capOf = (r, k) => (k === 0 ? 'First render' : r.tweak ? `Change ${k}: ${r.tweak}` : `Render ${k + 1}`);
+  const slides = [
+    ...l.renders.map((r, k) => ({ r, k })).reverse().map(({ r, k }) => ({
+      html: `<div class="shot"><img src="${esc(r.url)}" alt="${k === n - 1 ? `AI render for ${esc(l.name)}` : esc(capOf(r, k))}" ${k === n - 1 ? '' : `data-caption="${esc(capOf(r, k))}" `}width="220" height="220" loading="lazy" draggable="false" data-zoom tabindex="0" /></div>`,
+      cap: `${n > 1 ? `<span class="lm-lbl">${esc(k === 0 ? 'First render' : r.tweak ? `Change ${k}` : `Render ${k + 1}`)}</span>` : ''}${genTime(r.ms, 'Picture made in')}`,
+    })),
+    ...(l.films || []).map((f) => (f.url ? {
+      html: `<button type="button" class="film-tile" data-film="${esc(f.url)}" data-poster="${esc(last?.url || '')}" aria-label="Play the highlight video of ${esc(l.name)}"><video src="${esc(f.url)}" ${last ? `poster="${esc(last.url)}"` : ''} muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video><span class="film-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span></button><span class="lm-tag">Video</span>`,
+      cap: `<span class="film-model ${f.customer ? 'cust' : ''}">${esc(f.label || 'Video')}${f.customer ? ' · customer' : ''}</span>${f.cost != null ? `<span>$${Number(f.cost).toFixed(2)}</span>` : ''}<a href="${esc(f.url)}" download>Download</a>${genTime(f.ms, 'Video made in')}`,
+    } : {
+      html: `<div class="shot lm-wait">${last ? `<img src="${esc(last.url)}" alt="" width="220" height="220" loading="lazy" draggable="false" />` : ''}<span>Video is being made</span></div><span class="lm-tag">Video</span>`,
+      cap: `<span class="film-model ${f.customer ? 'cust' : ''}">${esc(f.label || 'Video')}</span><span>Appears here in a few minutes.</span>`,
+    })),
+  ];
+  if (!slides.length) return '<div class="shot none">No render yet</div>';
+  const i = Math.min(Math.max(0, P.mi[l.id] || 0), slides.length - 1);
+  const multi = slides.length > 1;
+  return `<div class="lm${multi ? ' multi' : ''}" data-lm="${esc(l.id)}" data-n="${slides.length}" data-i="${i}" ${multi ? 'tabindex="0" role="group" aria-roledescription="carousel" aria-label="Pictures and videos. Use the arrow keys to switch."' : ''}>
+      <div class="lm-view"><div class="lm-track" style="transform:translateX(-${i * 100}%)">${slides.map((x, k) => `<div class="lm-s" ${multi ? `role="group" aria-roledescription="slide" aria-label="${k + 1} of ${slides.length}"` : ''} ${k === i ? '' : 'aria-hidden="true"'}>${x.html}</div>`).join('')}</div>${multi ? `<button type="button" class="lm-nav prev" data-lm-go="-1" aria-label="Previous" ${i === 0 ? 'disabled' : ''}>${CHEV[0]}</button><button type="button" class="lm-nav next" data-lm-go="1" aria-label="Next" ${i === slides.length - 1 ? 'disabled' : ''}>${CHEV[1]}</button>` : ''}</div>
+      ${multi ? `<div class="lm-dots">${slides.map((_, k) => `<button type="button" class="lm-dot${k === i ? ' on' : ''}" data-lm-to="${k}" aria-label="Show ${k + 1} of ${slides.length}" ${k === i ? 'aria-current="true"' : ''}></button>`).join('')}</div>` : ''}
+    </div>
+    <div class="lm-caps" aria-live="polite">${slides.map((x, k) => `<div class="lm-cap" data-lm-cap="${k}" ${k === i ? '' : 'hidden'}>${x.cap}</div>`).join('')}</div>`;
+}
+function mediaGo(box, to) {
+  const n = Number(box.dataset.n);
+  const i = Math.min(n - 1, Math.max(0, to));
+  if (i === Number(box.dataset.i)) return;
+  box.dataset.i = i;
+  P.mi[box.dataset.lm] = i;
+  box.querySelector('.lm-track').style.transform = `translateX(-${i * 100}%)`;
+  box.querySelectorAll('.lm-s').forEach((x, k) => x.toggleAttribute('aria-hidden', k !== i));
+  box.querySelectorAll('.lm-dot').forEach((x, k) => { x.classList.toggle('on', k === i); if (k === i) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); });
+  box.querySelector('.lm-nav.prev').disabled = i === 0;
+  box.querySelector('.lm-nav.next').disabled = i === n - 1;
+  const caps = box.parentElement.querySelector('.lm-caps');
+  caps?.querySelectorAll('.lm-cap').forEach((x, k) => { x.hidden = k !== i; });
+}
+// Workflow box (29.11.2026): sažetak uz svakog leada, cijeli tok kad se otvori.
+const flowOf = (id) => (P.flow[id] ||= {});
+function swapFlow(id) {
+  const l = P.leads.find((x) => x.id === id);
+  const box = app.querySelector(`[data-flow-box="${CSS.escape(id)}"]`);
+  if (l && box) box.outerHTML = flowBox(l, flowOf(id), { esc });
+}
+async function loadFlow(id) {
+  const S = flowOf(id);
+  S.loading = true; S.error = '';
+  swapFlow(id);
+  try {
+    S.data = await api(`/api/portal/leads/${encodeURIComponent(id)}/flow`);
+    const l = P.leads.find((x) => x.id === id);
+    if (l) l.flow = summaryFromFlow(S.data);
+    if (l && S.data.status && S.data.status !== l.status) { l.status = S.data.status; leadStore.update(id, { status: l.status }, P.counts); }
+  } catch (e) { S.error = e.message || 'Could not load the workflow.'; }
+  S.loading = false;
+  swapFlow(id);
+  setTimeout(() => { S.anim = false; }, 1600);
+}
+function toggleFlow(id) {
+  const S = flowOf(id);
+  S.open = !S.open;
+  S.anim = S.open;
+  if (S.open) loadFlow(id); else swapFlow(id);
 }
 
 // Jedna ponuda (kartica): broj, budžet, konačna cijena, izmjene, izbori, razrada, poruka.
@@ -1430,7 +1508,7 @@ function leadsView(resultsOnly = false) {
     const sel = `<select class="status-sel s-${esc(l.status)}" data-lead-status="${esc(l.id)}" aria-label="Status of ${esc(l.name)}" ${readOnly() ? 'disabled title="Admin view is read-only. The client changes the status in their own portal."' : ''}>${STATUSES.map(([v, t]) => `<option value="${v}" ${l.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     return `${head}
       <article class="lead has-calc${P.busy ? ' busy' : ''}" data-find="${esc([l.name, l.email, l.phone, l.ref, l.ref?.replace(/^L-0*/, ''), l.order?.no].filter(Boolean).join(' ').toLowerCase())}">
-        <div class="shot-col"><div class="shot ${last ? '' : 'none'}">${last ? `<img src="${esc(last.url)}" alt="AI render for ${esc(l.name)}" width="220" height="220" loading="lazy" data-zoom tabindex="0" />` : 'No render yet'}</div>${last ? genTime(last.ms, 'Picture made in') : ''}${pageBox(l)}</div>
+        <div class="shot-col">${mediaBox(l)}${pageBox(l)}</div>
         <div>
           <div class="lead-top"><h2>${esc(l.name)}</h2>${l.ref ? `<span class="lead-ref" title="Lead ID: search it here or in GoHighLevel">${esc(l.ref)}${copyBtn(l.ref, 'lead ID')}</span>` : ''}${l.source === 'calculator' ? '<span class="pill" title="Made in the Calculator tab, with the customer in the store">In store</span>' : ''}${l.quoteSend?.toApprove ? `<button type="button" class="pill to-approve" data-act="approve-open" data-qk="${esc(l.id)}|p">To approve</button>` : ''}<span class="when">${esc(new Date(l.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }))} · <span class="pill">${esc(l.form)}</span></span>${sel}</div>
           <div class="contact"><span class="cpair"><a href="mailto:${esc(l.email)}">${esc(l.email)}</a>${copyBtn(l.email, 'email', l.id, 'email')}</span><span class="cpair"><a href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${esc(l.phone)}</a>${copyBtn(l.phone, 'phone number', l.id, 'phone')}</span>${areaHint(l.phone)}${smsHint(l.sms)}</div>
@@ -1439,9 +1517,9 @@ function leadsView(resultsOnly = false) {
           ${orderBox(l)}
           ${specSheet(l.details)}
           ${l.vision ? `<p class="vision">"${esc(l.vision)}"</p>` : ''}
+          ${flowBox(l, flowOf(l.id), { esc })}
           <div class="thumbs">${strip}${photos}</div>
           ${changes ? `<div class="changes"><p class="changes-title">Changes the customer asked for</p><ol>${changes}</ol></div>` : ''}
-          ${(l.films || []).length ? `<div class="films">${l.films.map((f) => (f.url ? `<figure><button type="button" class="film-tile" data-film="${esc(f.url)}" data-poster="${esc(last?.url || '')}" aria-label="Play the highlight video of ${esc(l.name)}"><video src="${esc(f.url)}" ${last ? `poster="${esc(last.url)}"` : ''} muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video><span class="film-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span></button><figcaption><span class="film-model ${f.customer ? 'cust' : ''}">${esc(f.label || 'Video')}${f.customer ? ' · customer' : ''}</span>${f.cost != null ? ` · $${Number(f.cost).toFixed(2)}` : ''} · <a href="${esc(f.url)}" download>Download</a></figcaption>${genTime(f.ms, 'Video made in')}</figure>` : `<p class="film-wait"><span class="film-model ${f.customer ? 'cust' : ''}">${esc(f.label || 'Video')}</span> is being made. It appears here in a few minutes.</p>`)).join('')}</div>` : ''}
           ${tagsRow(l)}
           <label class="lead-note"><span class="sr-only">Note</span><textarea class="in" rows="1" data-lead-note="${esc(l.id)}" placeholder="Add a note (quote sent, follow up Friday…)" ${readOnly() ? 'disabled' : ''}>${esc(l.note)}</textarea></label>
           ${readOnly() ? '' : `<div class="lead-acts">${l.archivedAt ? `<span class="lead-arch-on">Archived ${esc(when(l.archivedAt))} · pick a status above to restore it there, or</span><button type="button" class="lead-act" data-restore="${esc(l.id)}">Restore as ${esc((STATUSES.find(([v]) => v === l.status) || [, 'New'])[1])}</button>` : `<button type="button" class="lead-act" data-archive="${esc(l.id)}">Archive lead</button>`}</div>`}
@@ -1842,6 +1920,7 @@ app.addEventListener('change', async (e) => {
   }
 });
 app.addEventListener('keydown', (e) => {
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.dataset?.lm !== undefined) { e.preventDefault(); mediaGo(e.target, Number(e.target.dataset.i) + (e.key === 'ArrowRight' ? 1 : -1)); return; }
   if (e.key === 'Enter' && e.target.dataset?.ltagNew) {
     e.preventDefault();
     const v = e.target.value.replace(/\s+/g, ' ').trim().slice(0, 24);
@@ -1852,8 +1931,26 @@ app.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.zoom !== undefined) { e.preventDefault(); zoom(e.target.src, e.target.dataset.caption); }
 });
 
+// Prevlačenje prstom po medijima leada (29.11.2026): vodoravni potez mijenja sliku, a klik poslije poteza se ne računa kao zoom.
+let swipe = null;
+let swipedAt = 0;
+app.addEventListener('pointerdown', (e) => { const b = e.target.closest?.('.lm.multi'); swipe = b && e.isPrimary ? { b, x: e.clientX, y: e.clientY } : null; });
+app.addEventListener('pointerup', (e) => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x;
+  const dy = e.clientY - swipe.y;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { swipedAt = Date.now(); mediaGo(swipe.b, Number(swipe.b.dataset.i) + (dx < 0 ? 1 : -1)); }
+  swipe = null;
+});
+app.addEventListener('pointercancel', () => { swipe = null; });
+app.addEventListener('click', (e) => { if (Date.now() - swipedAt < 400 && e.target.closest?.('.lm')) { e.stopPropagation(); e.preventDefault(); } }, true);
 app.addEventListener('click', async (e) => {
   const t = e.target.closest('button, img[data-zoom]') || e.target;
+  if (t.dataset?.lmGo) { const b = t.closest('[data-lm]'); if (b) mediaGo(b, Number(b.dataset.i) + Number(t.dataset.lmGo)); return; }
+  if (t.dataset?.lmTo) { const b = t.closest('[data-lm]'); if (b) mediaGo(b, Number(t.dataset.lmTo)); return; }
+  if (t.dataset?.flowToggle) { toggleFlow(t.dataset.flowToggle); return; }
+  if (t.dataset?.flowMsg) { const id = t.closest('[data-flow-box]')?.dataset.flowBox; if (id) { const S = flowOf(id); S.openMsg = S.openMsg === t.dataset.flowMsg ? '' : t.dataset.flowMsg; S.anim = false; swapFlow(id); } return; }
+  if (t.dataset?.flowAll) { const S = flowOf(t.dataset.flowAll); S.all = true; S.anim = false; swapFlow(t.dataset.flowAll); return; }
   if (t.dataset?.film) { zoomVideo(t.dataset.film, t.dataset.poster); return; }
   if (t.dataset?.orderStage != null) { saveOrder(t.dataset.orderLead, { stage: Number(t.dataset.orderStage) }); return; }
   if (t.dataset?.orderPick != null) { saveOrder(t.dataset.orderLead, { picked: t.dataset.orderPick === '1' }); return; }

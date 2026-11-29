@@ -844,6 +844,112 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   const many = Array.from({ length: 120 }, (_, i) => `dummy-${i}`);
   ok((await hd(R, 'dismiss', { ids: many })).body.automation.dismissed.filter((x) => x.startsWith('dummy-')).length === 100, 'Dismiss all: najviše 100 id-jeva po zahtjevu');
   ok(!JSON.stringify(vk).match(/pit-local|quo-test-key/) && !JSON.stringify(await wfAt(Z)).match(/pit-local|quo-test-key/), 'odgovor ne sadrži tokene ni ključeve');
+  // New -> Contacted i poslije "Send text via Quo" (29.11.2026): lead vraćen na New dobija Contacted kad Quo pošalje tekst.
+  {
+    const R6 = await sendFail('Quinn Requo', '303 555 0447');
+    const stOf = async (id) => (await fetch(`${BASE}/api/portal/leads`, { headers: R.C }).then(j)).body.leads.find((l) => l.id === id)?.status;
+    ok(await stOf(R6.lead.id) === 'contacted', 'Quote poslat kroz sistem: lead je Contacted');
+    await fetch(`${BASE}/api/portal/leads/${R6.lead.id}`, { method: 'PATCH', headers: R.C, body: JSON.stringify({ status: 'new' }) });
+    ok(await stOf(R6.lead.id) === 'new', 'status ručno vraćen na New (priprema)');
+    const rr = await hd(R, 'quo-resend', { id: R6.h.id });
+    ok(rr.status === 200 && await stOf(R6.lead.id) === 'contacted', `Send text via Quo: New -> Contacted (${rr.status} ${rr.body.error || ''})`);
+  }
+}
+
+// ---------- 10. Workflow box na kartici leada (29.11.2026): flow ruta, sažetak u listi, New -> Contacted ----------
+{
+  const GHL_BODY = { token: 'pit-local-test-token-1234567890', locationId: 'LOC1234567890ab', enabled: true, hook: 'create' };
+  const F = await mkClient('QA Flow', { gate: true });
+  await fetch(`${BASE}/api/portal/ghl`, { method: 'PUT', headers: F.C, body: JSON.stringify(GHL_BODY) }).then(j);
+  await fetch(`${BASE}/api/portal/ghl/fields`, { method: 'POST', headers: F.C, body: '{}' }).then(j);
+  const hookUrl = (await fetch(`${BASE}/api/portal/ghl`, { headers: F.C }).then(j)).body.hookUrl || (await F.wf()).body.ghl.hookUrl;
+  const leadsOf = async (co = F) => (await fetch(`${BASE}/api/portal/leads`, { headers: co.C }).then(j)).body.leads;
+  const rowOf2 = async (id, co = F) => (await leadsOf(co)).find((l) => l.id === id);
+  const waitMsg = async (id) => { for (let i = 0; i < 20; i++) { const l = await rowOf2(id); if (l?.quotes?.picked?.msg) return l; await sleep(500); } return null; };
+  const flow = (id, at, C = F.C) => fetch(`${BASE}/api/portal/leads/${id}/flow${at ? `?at=${Math.round(at)}` : ''}`, { headers: C }).then(j);
+  const sendQ = (id) => fetch(`${BASE}/api/portal/leads/${id}/send-quote`, { method: 'POST', headers: F.C, body: '{}' }).then(j);
+  const patch = (id, body) => fetch(`${BASE}/api/portal/leads/${id}`, { method: 'PATCH', headers: F.C, body: JSON.stringify(body) }).then(j);
+  const inDay = (t) => localHour(t, 'America/Denver') >= 10 && localHour(t, 'America/Denver') < 19;
+
+  // Prije Automations: razlog je jasan
+  const F0 = await mkLead(F, { name: 'Fay Off', phone: '303 555 0501' });
+  await waitMsg(F0.id);
+  let fr = await flow(F0.id);
+  ok(fr.status === 200 && fr.body.next === null && /Automations are off/.test(fr.body.reason) && fr.body.on === false && fr.body.counts.texts === 0 && fr.body.messages.length === 0, `flow, Automations off: nema sljedeće poruke, razlog (${fr.body.reason})`);
+  await F.put({ on: true, holdout: 0 });
+  const F1 = await mkLead(F, { name: 'Flo Flow', phone: '303 555 0502' });
+  const F2 = await mkLead(F, { name: 'Fin Other', phone: '303 555 0503' });
+  const l1 = await waitMsg(F1.id);
+  await waitMsg(F2.id);
+  fr = await flow(F1.id);
+  ok(fr.status === 200 && fr.body.next === null && /Waiting for your approval/.test(fr.body.reason) && fr.body.steps[0].ev === 'quote_ready' && fr.body.steps[0].state === 'next' && fr.body.steps.length >= 5 && fr.body.messages.length === 0, `flow prije slanja: "waiting for approval", Quote sent je sljedeći korak (${fr.body.reason})`);
+  ok(l1.flow && l1.flow.texts === 0 && l1.flow.emails === 0 && l1.flow.next === null && l1.flow.last === null, 'lista: flow sažetak bez poruka');
+  ok((await flow('nepostoji')).status === 404, 'flow: nepoznat lead 404');
+  ok((await flow(F1.id, null, { 'x-portal-token': 'nope' })).status === 401 || (await flow(F1.id, null, { 'x-portal-token': 'nope' })).status === 403, 'flow: bez prijave odbijeno');
+  const other = await mkClient('QA Flow Other', { gate: true });
+  ok((await flow(F1.id, null, other.C)).status === 404, 'flow: lead druge radnje 404');
+  ok((await rowOf2(F1.id)).status === 'new', 'lead je New prije slanja');
+
+  // Approve & send: odgovor nosi status, lead je Contacted, flow pokazuje Not opened u pravo vrijeme
+  const sq = await sendQ(F1.id);
+  ok(sq.status === 200 && sq.body.status === 'contacted', `send-quote vraća status contacted (${sq.body.status} ${sq.body.error || ''})`);
+  const l1b = await rowOf2(F1.id);
+  ok(l1b.status === 'contacted', 'lista: lead je Contacted');
+  const sentAt = l1b.quoteSend.sent.at;
+  fr = await flow(F1.id, sentAt + 1000);
+  const n = fr.body.next;
+  ok(fr.status === 200 && n && n.ev === 'offer_unopened' && n.at >= sentAt + 4 * HR && inDay(n.at) && n.at - (sentAt + 4 * HR) < 15 * HR, `next up: Not opened, 4 h poslije slanja u dnevnom prozoru (${n?.ev} ${n && new Date(n.at).toISOString()})`);
+  ok(fr.body.steps[0].state === 'done' && fr.body.steps[1].state === 'next' && fr.body.steps[1].name === 'Not opened' && fr.body.steps.slice(2).every((s) => ['pending', 'skip', 'off'].includes(s.state)), `traka: Quote sent gotov, Not opened sljedeći (${fr.body.steps.map((s) => `${s.name}:${s.state}`).join(', ')})`);
+  ok(fr.body.messages.length === 1 && fr.body.messages[0].ev === 'quote_ready' && fr.body.messages[0].id.includes(F1.id) && fr.body.counts.ghl + fr.body.counts.texts + fr.body.counts.emails === 1 && fr.body.counts.failed === 0, `flow: jedna poruka tog leada, brojevi tačni (${JSON.stringify(fr.body.counts)})`);
+  ok(fr.body.next.via === 'GHL workflow' && fr.body.tz === 'America/Denver', 'next up: kanal i vrijeme radnje');
+  const fr2 = await flow(F2.id);
+  ok(fr2.body.messages.length === 0 && fr2.body.counts.ghl === 0, 'flow drugog leada ne vraća tuđe redove');
+  const sumList = await rowOf2(F1.id);
+  ok(sumList.flow.ghl === 1 && sumList.flow.last.step === 'Quote sent' && sumList.flow.next?.ev === 'offer_unopened' && sumList.flow.tz === 'America/Denver', `lista: flowSummary brojevi, zadnji i sljedeći korak (${JSON.stringify(sumList.flow)})`);
+  ok(JSON.stringify((await rowOf2(F2.id)).flow) === JSON.stringify(fr2.body.counts.texts === 0 ? (await rowOf2(F2.id)).flow : null) && (await rowOf2(F2.id)).flow.ghl === 0, 'lista: lead bez poruka ima nule');
+
+  // Poslije sweepa: Not opened poslat, sljedeći 24 h left ili Final (zavisno od rokova)
+  await sweep(dayTime(sentAt + 4 * HR + 5 * 60_000));
+  fr = await flow(F1.id, dayTime(sentAt + 4 * HR + 5 * 60_000));
+  ok(fr.body.steps[1].state === 'done' && fr.body.messages.length === 2 && fr.body.next && fr.body.next.ev !== 'offer_unopened' && fr.body.counts.ghl >= 1 && fr.body.counts.ghl <= 2, `poslije 4 h: Not opened gotov, sljedeći ${fr.body.next?.ev} (${fr.body.steps.map((x) => `${x.name}:${x.state}`).join(', ')}; msgs ${fr.body.messages.length}; ${JSON.stringify(fr.body.counts)})`);
+  ok(fr.body.messages[0].step === 'Not opened' && fr.body.messages[0].timeline.length >= 1, 'poruke: najnovija prva, vremenska linija uz svaku');
+
+  // New -> Contacted ne spušta quoted ili lost
+  for (const [name, phone, st] of [['Quin Quoted', '303 555 0504', 'quoted'], ['Lou Lost', '303 555 0505', 'lost']]) {
+    const L = await mkLead(F, { name, phone });
+    await waitMsg(L.id);
+    await patch(L.id, { status: st });
+    const s2 = await sendQ(L.id);
+    ok(s2.status === 200 && s2.body.status === st && (await rowOf2(L.id)).status === st, `${st}: slanje ponude ne mijenja status (${s2.body.status})`);
+    if (st === 'lost') { const fl = await flow(L.id); ok(fl.body.next === null && /Stopped: marked Lost/.test(fl.body.reason), `lost: sljedeće nema, razlog (${fl.body.reason})`); }
+  }
+
+  // Depozit plaćen: tok staje, razlog
+  const F3 = await mkLead(F, { name: 'Dee Deposit', phone: '303 555 0506' });
+  await waitMsg(F3.id);
+  await sendQ(F3.id);
+  const hk = await fetch(hookUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'payment_received', email: F3.email, amount: 500 }) }).then(j);
+  ok(hk.body.matched === true, `depozit plaćen (webhook matched ${hk.body.matched})`);
+  fr = await flow(F3.id);
+  ok(fr.body.next === null && /Stopped: deposit paid/.test(fr.body.reason) && fr.body.steps.slice(1).every((s) => ['skip', 'off'].includes(s.state)), `depozit plaćen: "Stopped: deposit paid", preostali koraci prigušeni (${fr.body.reason})`);
+  ok((await rowOf2(F3.id)).flow.stop === 'Stopped: deposit paid', 'lista: sažetak kaže "Stopped: deposit paid"');
+
+  // Automations isključene poslije slanja: razlog; ugašen korak
+  await F.put({ on: false });
+  fr = await flow(F1.id);
+  ok(fr.body.next === null && /Automations are off/.test(fr.body.reason), `Automations off poslije slanja: razlog (${fr.body.reason})`);
+  await F.put({ on: true });
+  const lateAt = dayTime(sentAt + 30 * HR);
+  await F.put({ disabled: { offer_24h: true, offer_final: true, offer_expired: true, offer_closeout: true } });
+  fr = await flow(F1.id, lateAt);
+  ok(fr.body.next === null && fr.body.steps.some((s) => s.state === 'off'), `svi koraci ugašeni: nema sljedećeg, koraci "off" (${fr.body.reason})`);
+  await F.put({ disabled: { offer_24h: false, offer_final: false, offer_expired: false, offer_closeout: false } });
+
+  // view-as čita flow
+  const VAf = { 'x-portal-token': (await fetch(`${BASE}/api/admin/clients/${F.client.id}/view-as`, { method: 'POST', headers: H }).then(j)).body.token, 'content-type': 'application/json' };
+  const va = await flow(F1.id, null, VAf);
+  ok(va.status === 200 && va.body.messages.length >= 1, 'view-as čita flow');
+  ok(!JSON.stringify(va.body).match(/pit-local|quo-test-key/), 'flow ne sadrži tokene');
 }
 
 console.log(`\n${passes} OK, ${fails} FAIL`);
