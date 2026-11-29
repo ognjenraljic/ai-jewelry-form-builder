@@ -127,7 +127,8 @@ h1 em { font-style: italic; color: var(--accent); }
 .legal a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Footer */
-.foot { position: sticky; bottom: 0; padding: 18px 0 4px; background: linear-gradient(to top, var(--bg) 70%, transparent); margin-top: 26px; }
+/* Dugmad ispod svih opcija, ne plutaju preko njih (Ognjen 30.11.2026). */
+.foot { position: static; padding: 22px 0 4px; margin-top: 26px; }
 .btn { width: 100%; border: 0; border-radius: 999px; padding: 17px 24px; font-weight: 700; font-size: 14px; letter-spacing: 0.16em; text-transform: uppercase; background: var(--ink); color: var(--bg); transition: transform 0.2s var(--ease), opacity 0.2s, background 0.2s; }
 .btn.gold { background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 40px -12px color-mix(in srgb, var(--accent) 70%, transparent); }
 .btn:hover:not(:disabled) { transform: translateY(-1px); }

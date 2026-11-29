@@ -423,8 +423,12 @@ function initEmbed() {
     placeFoot();
   });
 }
+// Traka sa dugmadima više ne pluta do dna ekrana (Ognjen 30.11.2026: "continue dole poslije svih opcija"): stoji ispod opcija.
+// Funkcija ostaje (pozivi iz embed poruka), ali samo čisti eventualni stari pomak.
 function placeFoot() {
   const foot = app.querySelector('.foot');
+  if (foot) { foot.style.transform = ''; foot.classList.remove('floating'); }
+  return;
   const vp = window.__aikVp;
   if (!foot || !vp || new URLSearchParams(location.search).has('preview')) return;
   foot.style.transform = '';
