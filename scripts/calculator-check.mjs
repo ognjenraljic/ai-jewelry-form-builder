@@ -1,5 +1,6 @@
 // Tab Calculator (29.11.2026): staff ruta POST /api/portal/calculator/lead pravi pravi upit (izvor "calculator"), bez Turnstile-a,
 // sa limitom po radnji; forma kupca (/api/leads) ostaje kakva je bila.
+// 30.11.2026: prvo slika i video (skica: POST /calculator/draft, nevidljiva), pa kontakt i objava (POST /calculator/publish).
 //   node scripts/mock-ghl.mjs 8969 & node scripts/mock-openai.mjs 8970 log.json &
 //   wrangler dev --port 8973 --test-scheduled --var GHL_BASE:http://127.0.0.1:8969 --var OPENAI_BASE:http://127.0.0.1:8970 --var OPENAI_API_KEY:mock \
 //     --var TURNSTILE_SITE_KEY:1x00000000000000000000AA --var TURNSTILE_SECRET:1x0000000000000000000000000000000AA
@@ -9,6 +10,8 @@ import { SUGGESTED_PRICING } from '../public/pricing.js';
 
 const BASE = process.env.BASE || 'http://127.0.0.1:8973';
 const GHL = process.env.GHL || 'http://127.0.0.1:8969';
+const OAI_LOG = process.env.OAI_LOG || '';
+const PIKA = process.env.PIKA || '';
 const TOKEN = readFileSync(new URL('../.dev.vars', import.meta.url), 'utf8').match(/^ADMIN_TOKEN=(.+)$/m)[1].trim();
 const H = { 'x-admin-token': TOKEN, 'content-type': 'application/json' };
 let fails = 0; let passes = 0;
@@ -80,9 +83,8 @@ ok(pg.status === 200, 'stranica kupca se otvara');
 const rr = await fetch(`${BASE}/api/leads/${made.body.leadId}/renders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: made.body.token }) }).then(j);
 ok(rr.status === 200 && rr.body.url, `AI render za lead (${rr.status})`);
 // GHL: kontakt i tagovi pristanka
-await sleep(2500);
-const st = await fetch(`${GHL}/_state`).then((r) => r.json());
-const contact = Object.values(st.contacts).find((c) => c.email === withAll.email);
+let contact;
+for (let i = 0; i < 30 && !contact; i++) { await sleep(500); contact = Object.values((await fetch(`${GHL}/_state`).then((r) => r.json())).contacts).find((c) => c.email === withAll.email); }
 ok(!!contact, 'kontakt poslan u GHL');
 ok(contact?.tags?.includes('sms consent') && contact?.tags?.includes('sms marketing consent'), `tagovi sms consent i sms marketing consent (${(contact?.tags || []).join(', ')})`);
 const none = body(A.form.id, {}, { sms: false, mkt: false });
@@ -116,6 +118,103 @@ ok(nolead.length === 0, 'označen tekst ne pravi lead');
   const cfg = await fetch(`${BASE}/api/forms/${A.form.id}`).then(j);
   ok(!!cfg.body.turnstile, 'konfiguracija forme kupca i dalje nosi Turnstile ključ');
   ok(!(await leads(A.C)).body.leads.some((x) => x.email === email), 'odbijen lead kupca nije upisan');
+}
+
+// ---------- Skica: prvo slika i video, kontakt tek pri objavi (30.11.2026) ----------
+{
+  const D = await mk('Draft Shop', { ghl: true });
+  const D2 = await mk('Draft Other');
+  await fetch(`${BASE}/api/portal/workflows`, { method: 'PUT', headers: { ...D.C, 'content-type': 'application/json' }, body: JSON.stringify({ on: true, holdout: 0 }) });
+  const draft = (C, fd) => fetch(`${BASE}/api/portal/calculator/draft`, { method: 'POST', headers: C, body: fd }).then(j);
+  const publish = (C, b) => fetch(`${BASE}/api/portal/calculator/publish`, { method: 'POST', headers: { ...C, 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(j);
+  const oaiCount = () => (OAI_LOG ? JSON.parse(readFileSync(OAI_LOG, 'utf8')).filter((x) => /images/.test(x.path || '')).length : 0);
+  const pikaCount = async () => (PIKA ? JSON.stringify(await fetch(`${PIKA}/__log`).then((r) => r.json())).length : 0);
+  const ghlN = async () => Object.values((await fetch(`${GHL}/_state`).then((r) => r.json())).contacts).filter((c) => !c.email || /in-store draft/i.test(`${c.name || ''} ${c.firstName || ''}`)).length;
+
+  // auth i view-as
+  ok((await fetch(`${BASE}/api/portal/calculator/draft`, { method: 'POST', body: body(D.form.id).fd }).then(j)).status === 401, 'draft bez portal tokena 401');
+  ok((await fetch(`${BASE}/api/portal/calculator/publish`, { method: 'POST', body: '{}' }).then(j)).status === 401, 'publish bez portal tokena 401');
+  const va = (await fetch(`${BASE}/api/admin/clients/${D.client.id}/view-as`, { method: 'POST', headers: H }).then(j)).body;
+  ok((await draft({ 'x-portal-token': va.token }, body(D.form.id).fd)).status === 403, 'draft u view-as 403');
+  ok((await draft(D.C, body(D2.form.id).fd)).status === 404, 'draft za formu drugog klijenta 404');
+
+  const before = { leads: (await leads(D.C)).body, notif: (await fetch(`${BASE}/api/portal/notifications`, { headers: D.C }).then(j)).body.items.length, ghl: await ghlN() };
+  const dr = await draft(D.C, body(D.form.id, { name: '', email: '', phone: '' }, { consent: false }).fd);
+  ok(dr.status === 200 && dr.body.leadId && dr.body.token && !dr.body.pageUrl, 'draft pravi skicu bez kontakta i pristanaka');
+  // skica je nevidljiva svuda
+  const afterList = (await leads(D.C)).body;
+  ok(!afterList.leads.some((x) => x.id === dr.body.leadId), 'skica nije u listi leadova');
+  const arch = (await fetch(`${BASE}/api/portal/leads?archived=1`, { headers: D.C }).then(j)).body;
+  ok(!arch.leads.some((x) => x.id === dr.body.leadId) && (arch.archivedCount || 0) === (afterList.archivedCount || 0), 'skica nije ni u arhiviranim');
+  ok(JSON.stringify(afterList.counts) === JSON.stringify(before.leads.counts) && JSON.stringify(afterList.pieces) === JSON.stringify(before.leads.pieces), 'brojevi leadova i komada se ne mijenjaju');
+  const me0 = (await fetch(`${BASE}/api/portal/me`, { headers: D.C }).then(j)).body;
+  ok(me0.stats.leads === 0 && me0.forms.every((f) => f.leads === 0), 'statistika portala ne broji skicu');
+  ok((await fetch(`${BASE}/api/portal/notifications`, { headers: D.C }).then(j)).body.items.length === before.notif, 'nema obavještenja za skicu');
+  ok((await fetch(`${BASE}/p/${'x'}`).then((r) => r.status)) === 404, 'nepoznata stranica 404 (kontrola)');
+  // render i film za skicu istim putem kao kupac
+  const o0 = oaiCount(); const p0 = await pikaCount();
+  const r1 = await fetch(`${BASE}/api/leads/${dr.body.leadId}/renders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: dr.body.token }) }).then(j);
+  ok(r1.status === 200 && r1.body.url, `render za skicu radi (${r1.status})`);
+  await sleep(2500);
+  const o1 = oaiCount(); const p1 = await pikaCount();
+  ok(!OAI_LOG || o1 > o0, 'mock-openai je dobio render skice');
+  const cur = await fetch(`${BASE}/api/leads/${dr.body.leadId}`, { headers: { 'x-lead-token': dr.body.token } }).then(j);
+  ok(cur.status === 200 && cur.body.renders?.length === 1, 'skica ima 1 render');
+  ok((await leads(D.C)).body.leads.length === before.leads.leads.length, 'lista leadova i poslije rendera ostaje bez skice');
+  ok((await ghlN()) === before.ghl, 'GHL nije dobio kontakt skice');
+  // sweep cron: ni render ni poruka ponude za skicu
+  await fetch(`${BASE}/cdn-cgi/handler/scheduled`).catch(() => {});
+  await sleep(1500);
+  ok((await fetch(`${BASE}/api/portal/notifications`, { headers: D.C }).then(j)).body.items.length === before.notif, 'cron ne pravi obavještenja za skicu');
+
+  // publish: validacija, tuđa skica, view-as
+  const good = { leadId: dr.body.leadId, name: 'Maria Walkin', email: `maria-${tag}@example.com`, phone: '303 555 0144', consent: true, sms: true, mkt: true };
+  ok((await publish(D.C, { ...good, email: 'nije-mejl' })).status === 400, 'publish: loš mejl 400');
+  ok((await publish(D.C, { ...good, phone: '12' })).status === 400, 'publish: loš telefon 400');
+  ok((await publish(D.C, { ...good, name: 'A' })).status === 400, 'publish: kratko ime 400');
+  ok((await publish(D.C, { ...good, consent: false })).status === 400, 'publish: bez pristanka uslova 400');
+  ok((await publish(D2.C, good)).status === 404, 'publish tuđe skice 404');
+  ok((await publish({ 'x-portal-token': va.token }, good)).status === 403, 'publish u view-as 403');
+  ok((await publish(D.C, { ...good, leadId: 'nepostoji' })).status === 404, 'publish nepoznate skice 404');
+  ok((await leads(D.C)).body.leads.every((x) => x.id !== dr.body.leadId), 'neuspjele objave ne otkrivaju skicu');
+
+  const t0 = Date.now();
+  const pub = await publish(D.C, good);
+  ok(pub.status === 200 && pub.body.leadId === dr.body.leadId && /\/p\/[a-z0-9]{16,32}$/.test(pub.body.pageUrl || '') && pub.body.email === good.email, 'publish pravi unique page za istu skicu');
+  let P = (await leads(D.C)).body.leads.find((x) => x.id === dr.body.leadId);
+  ok(!!P && P.name === good.name && P.email === good.email && P.source === 'calculator', 'lead se pojavio u listi sa kontaktom i izvorom calculator');
+  ok(P.created_at >= t0 - 50, 'created_at je trenutak objave');
+  ok(P.sms?.ok === true && P.sms?.mkt === true, 'pristanci SMS i marketing upisani');
+  ok(/^L-\d+/.test(P.ref || ''), `lead dobio redni broj (${P.ref})`);
+  for (let i = 0; i < 40 && !(P?.quotes?.picked?.msg); i++) { await sleep(500); P = (await leads(D.C)).body.leads.find((x) => x.id === dr.body.leadId); }
+  ok(!!P?.quotes?.picked?.msg, 'autoQuote napisao poruku nakon objave');
+  ok(P?.quoteSend?.toApprove === true, 'lead čeka odobrenje (toApprove)');
+  ok(P?.page?.url === new URL(pub.body.pageUrl).pathname, 'lead ima stranicu kupca');
+  ok((await fetch(pub.body.pageUrl.replace(/^https?:\/\/[^/]+/, BASE))).status === 200, 'stranica kupca se otvara poslije objave');
+  ok((P.renders || []).length === 1, `render iz skice ostaje uz lead (${(P.renders || []).length})`);
+  await sleep(2500);
+  ok(oaiCount() === o1, 'objava nije napravila novi render (mock-openai)');
+  ok((await pikaCount()) === p1, 'objava nije napravila novi video (mock-pika)');
+  let gc;
+  for (let i = 0; i < 30 && !gc; i++) { gc = Object.values((await fetch(`${GHL}/_state`).then((r) => r.json())).contacts).find((c) => c.email === good.email); if (!gc) await sleep(500); }
+  ok(!!gc && gc.tags.includes('sms consent') && gc.tags.includes('sms marketing consent'), `GHL kontakt sa tagovima pristanka (${(gc?.tags || []).join(', ')})`);
+  const notif = (await fetch(`${BASE}/api/portal/notifications`, { headers: D.C }).then(j)).body.items;
+  ok(notif.some((x) => x.lead === dr.body.leadId && x.type === 'created'), 'obavještenje "created" tek poslije objave');
+  ok((await publish(D.C, good)).status === 400, 'već objavljena skica: 400');
+  ok((await leads(D.C)).body.leads.filter((x) => x.id === dr.body.leadId).length === 1, 'nema duplikata leada');
+
+  // skica koju niko ne objavi ostaje skrivena i ne troši novi render u cronu
+  const lone = await draft(D.C, body(D.form.id).fd);
+  await sleep(300);
+  ok(lone.status === 200 && !(await leads(D.C)).body.leads.some((x) => x.id === lone.body.leadId), 'druga skica bez objave ostaje skrivena');
+
+  // stari put i forma kupca
+  const old = await staff(D.C, body(D.form.id).fd);
+  ok(old.status === 200 && old.body.pageUrl, 'stari /calculator/lead i dalje radi');
+  const { fd: cfd } = body(D.form.id);
+  cfd.set('cf-turnstile-response', 'any-token');
+  const cust = await fetch(`${BASE}/api/leads`, { method: 'POST', body: cfd }).then(j);
+  ok(cust.status === 200 && !cust.body.pageUrl, 'forma kupca nepromijenjena (lead bez pageUrl)');
 }
 // ---------- Arhivirana forma ----------
 {

@@ -1,6 +1,7 @@
 // Tab "Calculator" u portalu (29.11.2026): zlatar sa kupcem u radnji prolazi istu formu kao kupac (iframe /f/<id>?staff=1),
-// cijena se računa uživo u portalu istim kodom kao kartica leada, a kad kupac hoće, forma napravi pravi upit (POST
-// /api/portal/calculator/lead) sa AI renderom, stranicom kupca i porukama ponude.
+// cijena se računa uživo u portalu istim kodom kao kartica leada. Forma prvo napravi sliku i video (skica, POST
+// /api/portal/calculator/draft), a kad kupac hoće, zlatar upiše kontakt i objavi (POST /api/portal/calculator/publish):
+// pravi upit sa stranicom kupca i porukama ponude.
 // Iframe živi izvan #app (render() prepisuje #app), pa ga prebacivanje između tabova i ponovno crtanje portala ne gase.
 import { estimate, middleGround, leadSpecFrom, money } from '/pricing.js';
 import { qrSvg } from '/qr.js';
@@ -52,7 +53,7 @@ function build() {
     ? `<label class="cx-pick"><span>Form</span><select class="in" data-cx-form>${forms.map((f) => `<option value="${C.esc(f.id)}" ${f.id === K.formId ? 'selected' : ''}>${C.esc(f.name)}</option>`).join('')}</select></label>`
     : '';
   K.root.innerHTML = `
-    <div class="cx-head"><div><h2>Calculator</h2><p>Go through the form with the customer and see the price as you go. Send it to a lead when they want it.</p></div>${pick}</div>
+    <div class="cx-head"><div><h2>Calculator</h2><p>Go through the form with the customer and see the price as you go. Create a unique page when they want it.</p></div>${pick}</div>
     <div class="cx-grid">
       <div class="cx-form"><iframe class="cx-frame" title="Calculator form" src="${C.esc(frameSrc())}" allow="clipboard-write"></iframe></div>
       <aside class="calc cx-panel" aria-live="polite"></aside>
@@ -195,7 +196,7 @@ function doneBox() {
   const d = K.done;
   let qr = '';
   try { qr = d.pageUrl ? qrSvg(d.pageUrl, { size: 164, label: 'QR code for the customer\'s sales page' }) : ''; } catch { qr = ''; }
-  return `<div class="calc-box cx-done"><p class="calc-title">Lead created</p>
+  return `<div class="calc-box cx-done"><p class="calc-title">Unique page created</p>
     <p class="cx-who">${esc(d.name)}${d.email ? ` · ${esc(d.email)}` : ''}</p>
     ${d.pageUrl ? `<label class="cx-url"><span>Customer's sales page</span><span class="cx-urlrow"><input class="in" readonly value="${esc(d.pageUrl)}" data-cx-url onfocus="this.select()" /><button type="button" class="btn small" data-cx="copy">Copy</button><a class="btn small ghost" href="${esc(d.pageUrl)}" target="_blank" rel="noopener">Open</a></span></label>` : ''}
     ${qr ? `<div class="cx-qr">${qr}<small>The customer can scan this to open their page.</small></div>` : ''}

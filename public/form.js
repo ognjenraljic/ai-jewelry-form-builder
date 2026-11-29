@@ -57,6 +57,7 @@ const S = {
   tryOk: false, // pristanak za fotografiju (proba na osmijehu)
   ts: '', // Turnstile token
   staffReadOnly: false,
+  published: null, // Calculator: unique page je napravljena za ovu sliku
   staff: false, // tab Calculator u portalu: zlatar prolazi formu sa kupcem (?staff=1, iframe portala istog porijekla)
 };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -192,7 +193,8 @@ function applyDefaults() {
 }
 
 // Koraci: uključeni konfigurisani + kontakt + rezultat
-const steps = () => [...S.cfg.steps.filter((st) => st.enabled !== false && st.fields.some(visible)), { id: '_contact', label: 'Details' }, { id: '_result', label: 'Preview' }];
+// Calculator (30.11.2026): nema koraka kontakta; slika i video prvi, podaci kupca ispod rezultata ("Send to the customer").
+const steps = () => [...S.cfg.steps.filter((st) => st.enabled !== false && st.fields.some(visible)), ...(S.staff ? [] : [{ id: '_contact', label: 'Details' }]), { id: '_result', label: 'Preview' }];
 const cur = () => steps()[S.i];
 
 // Odgovori na pitanja koja su se sakrila (i u drugim koracima) se brišu, u krug dok se ništa ne promijeni:
@@ -319,8 +321,11 @@ function stepView(step) {
       <p class="sub">${esc(subtitle || '')}</p>
       ${fields}
       <div class="foot">
-        <div class="foot-row">${backBtn()}<button class="btn" data-act="next" ${valid ? '' : 'disabled'}>Continue</button></div>
-        <p class="hint">${footHint(step, valid)}</p>
+        ${S.staff && S.i === steps().length - 2
+    ? `<div class="foot-row">${S.busy ? '' : backBtn()}<button class="btn gold" data-act="submit" ${valid && !S.busy && !S.staffReadOnly ? '' : 'disabled'}>${S.busy ? 'Generating' : 'Generate design'}</button></div>
+        <p class="hint">${S.staffReadOnly ? 'Admin view: designs cannot be generated here. The price calculator works as usual.' : footHint(step, valid)}</p>`
+    : `<div class="foot-row">${backBtn()}<button class="btn" data-act="next" ${valid ? '' : 'disabled'}>Continue</button></div>
+        <p class="hint">${footHint(step, valid)}</p>`}
       </div>
     </section>`;
 }
@@ -600,7 +605,6 @@ function setTeeth(id, set) {
 
 
 function contactView() {
-  if (S.staff) return staffContactView();
   const c = S.contact;
   const k = S.cfg.contact;
   const valid = stepValid(cur());
@@ -627,16 +631,21 @@ function contactView() {
     </section>`;
 }
 
-// Korak kontakta za zlatara: upiše podatke kupca (po želji) i napravi pravi upit kao da ga je kupac poslao.
-function staffContactView() {
+// Blok ispod rezultata za zlatara: upiše podatke kupca (po želji) i napravi pravi upit sa stranicom kupca.
+// Slika i video koji su već napravljeni ostaju uz taj upit.
+const staffContactOk = () => {
+  const c = S.contact;
+  return c.name.trim().length > 1 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c.email.trim()) && phoneValid(c.phone) && c.consent;
+};
+function staffSendView() {
+  if (!S.staff || !S.lead || S.busy || !S.renders.length) return '';
+  if (S.published) return '<p class="staff-made"><b>Unique page created.</b> Their link and QR code are in the price panel.</p>';
   const c = S.contact;
   const k = S.cfg.contact;
-  const valid = stepValid(cur());
   return `
-    <section class="step">
-      <p class="eyebrow">Optional</p>
-      <h1>Send to the customer</h1>
-      <p class="sub">Fill this in only if you want to create a lead and a sales page for this customer.</p>
+    <div class="staffsend">
+      <h2>Send to the customer</h2>
+      <p class="sub">Fill this in only if you want a unique page for this customer.</p>
       <label class="field"><span class="label">Full name</span><input class="input" data-c="name" autocomplete="off" value="${esc(c.name)}" /></label>
       <div class="row2">
         <label class="field"><span class="label">Email</span><input class="input" type="email" data-c="email" autocomplete="off" value="${esc(c.email)}" /></label>
@@ -645,12 +654,10 @@ function staffContactView() {
       <label class="check"><input type="checkbox" data-c="consent" ${c.consent ? 'checked' : ''} /><span>The customer agreed to the <a href="${esc(k.termsUrl)}" target="_blank" rel="noopener">terms</a> and <a href="${esc(k.privacyUrl)}" target="_blank" rel="noopener">privacy policy</a></span></label>
       <label class="check"><input type="checkbox" data-c="sms" ${c.sms ? 'checked' : ''} /><span>The customer agreed to get texts about this request <em class="opt">Optional</em></span></label>
       <label class="check"><input type="checkbox" data-c="smsMarketing" ${c.smsMarketing ? 'checked' : ''} /><span>The customer agreed to marketing texts <em class="opt">Optional</em></span></label>
-      ${S.error ? `<p class="error" role="alert">${esc(S.error)}</p>` : ''}
-      <div class="foot">
-        <div class="foot-row">${S.busy ? '' : backBtn()}<button class="btn gold" data-act="submit" ${valid && !S.busy && !S.staffReadOnly ? '' : 'disabled'}>${S.busy ? 'Creating' : 'Create lead and sales page'}</button></div>
-        <p class="hint">${S.staffReadOnly ? 'Admin view: leads cannot be created here. The price calculator works as usual.' : 'The lead is created as if the customer sent the form.'}</p>
-      </div>
-    </section>`;
+      ${S.pubError ? `<p class="error" role="alert">${esc(S.pubError)}</p>` : ''}
+      <div class="foot"><div class="foot-row"><button class="btn gold" data-act="publish" ${staffContactOk() && !S.pubBusy && !S.staffReadOnly ? '' : 'disabled'}>${S.pubBusy ? 'Creating' : 'Create unique page'}</button></div>
+        <p class="hint">${S.staffReadOnly ? 'Admin view: pages cannot be created here.' : 'The customer gets their own page with this design and the estimate.'}</p></div>
+    </div>`;
 }
 
 function resultView() {
@@ -688,13 +695,12 @@ function resultView() {
       ? ['Your design', 'Almost <em>there</em>', 'Your details are saved. We hit a snag creating the preview.']
       : S.productsPreview && !S.renders.length
         ? ['Your design', 'Here it <em>is</em>', 'Preview: the customer\'s AI render appears here, with your shop products under it.']
-        : ['Your design', 'Here it <em>is</em>', S.staff ? 'Show this to the customer. The lead is saved.' : esc(r.done)];
+        : ['Your design', 'Here it <em>is</em>', S.staff ? (S.published ? 'Show this to the customer.' : 'Show this to the customer. Nothing is saved as a lead until you create their page.') : esc(r.done)];
   return `
     <section class="step">
       <p class="eyebrow">${head[0]}</p>
       <h1>${head[1]}</h1>
       <p class="sub">${head[2]}</p>
-      ${S.staff && S.lead ? '<p class="staff-made"><b>Lead created.</b> Their sales page link and QR code are in the price panel.</p>' : ''}
       ${failed ? '' : `<div class="stage">${stage || (S.productsPreview ? `<div class="forge"><div class="forge-inner">${icon('gem').replace('<svg', '<svg class="gem"')}<div class="forge-msg">AI preview</div></div></div>` : '')}</div>`}
       <div data-filmslot>${filmBar()}</div>
       ${strip}
@@ -705,6 +711,7 @@ function resultView() {
       ${testNote}
       ${tryOnView()}
       ${productsView()}
+      ${staffSendView()}
       ${!S.test && !S.staff && S.lead && !S.busy && S.renders.length ? '<p class="fine restart"><button type="button" class="link" data-act="restart">Start a new design</button></p>' : ''}
       ${dev}
     </section>`;
@@ -998,6 +1005,8 @@ function bind() {
       S.contact[el.dataset.c] = el.type === 'checkbox' ? el.checked : el.value;
       const btn = app.querySelector('[data-act="submit"]');
       if (btn) btn.disabled = !stepValid(cur()) || S.busy;
+      const pub = app.querySelector('[data-act="publish"]');
+      if (pub) pub.disabled = !staffContactOk() || S.pubBusy || S.staffReadOnly;
     };
     el.addEventListener('input', sync);
     el.addEventListener('change', sync);
@@ -1007,6 +1016,8 @@ function bind() {
     S.contact.phone = value;
     const btn = app.querySelector('[data-act="submit"]');
     if (btn) btn.disabled = !stepValid(cur()) || S.busy;
+    const pub = app.querySelector('[data-act="publish"]');
+    if (pub) pub.disabled = !staffContactOk() || S.pubBusy || S.staffReadOnly;
   });
   app.querySelectorAll('[data-file]').forEach((file) => {
     const key = file.dataset.file;
@@ -1061,6 +1072,7 @@ function bind() {
       if (act === 'back') go(-1);
       if (act === 'next') go(1);
       if (act === 'submit') submit();
+      if (act === 'publish') publishPage();
       if (act === 'retry' || act === 'again') makeRender();
       if (act === 'tweak') doTweak();
       if (act === 'restart') { ss.del(LEAD_KEY); location.reload(); }
@@ -1074,6 +1086,8 @@ function bind() {
 
 function go(d) {
   if (d > 0 && !stepValid(cur())) return;
+  // Calculator: rezultat se otvara tek kad je dizajn napravljen (Generate design), ne običnim Continue.
+  if (d > 0 && S.staff && steps()[S.i + 1]?.id === '_result' && !S.lead) return;
   clearTimeout(S.adv);
   S.i = Math.max(0, Math.min(steps().length - 1, S.i + d));
   S.error = '';
@@ -1120,13 +1134,15 @@ async function submit() {
   const fd = new FormData();
   fd.set('formId', formId);
   fd.set('answers', JSON.stringify(S.a));
-  fd.set('name', S.contact.name);
-  fd.set('email', S.contact.email);
-  fd.set('phone', S.contact.phone);
-  fd.set('consent', S.contact.consent ? 'yes' : 'no');
-  // A2P: SMS pristanak je neobavezan i ide sa tačnim tekstom koji je kupac vidio (dokaz pristanka).
-  fd.set('sms_consent', S.contact.sms ? 'yes' : 'no');
-  fd.set('sms_marketing', S.contact.smsMarketing ? 'yes' : 'no');
+  if (!S.staff) {
+    fd.set('name', S.contact.name);
+    fd.set('email', S.contact.email);
+    fd.set('phone', S.contact.phone);
+    fd.set('consent', S.contact.consent ? 'yes' : 'no');
+    // A2P: SMS pristanak je neobavezan i ide sa tačnim tekstom koji je kupac vidio (dokaz pristanka).
+    fd.set('sms_consent', S.contact.sms ? 'yes' : 'no');
+    fd.set('sms_marketing', S.contact.smsMarketing ? 'yes' : 'no');
+  }
   // Šaljemo samo fajlove pitanja koja su i dalje vidljiva (i dodatni fajl samo uz odgovor na pitanje).
   const shown = new Set(S.cfg.steps.filter((st) => st.enabled !== false).flatMap((st) => st.fields.filter((f) => f.enabled !== false && visible(f)).map((f) => f.id)));
   for (const [key, file] of Object.entries(S.files)) {
@@ -1135,13 +1151,12 @@ async function submit() {
   }
   if (S.cfg.turnstile) fd.set('cf-turnstile-response', S.ts);
   try {
-    const res = await fetch(S.staff ? '/api/portal/calculator/lead' : '/api/leads', { method: 'POST', body: fd, ...(S.staff ? { credentials: 'same-origin' } : {}) });
+    const res = await fetch(S.staff ? '/api/portal/calculator/draft' : '/api/leads', { method: 'POST', body: fd, ...(S.staff ? { credentials: 'same-origin' } : {}) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Something went wrong.');
     S.lead = data;
     S.busy = false;
-    if (S.staff) parent.postMessage({ type: 'aik:staff-done', formId, leadId: data.leadId, pageUrl: data.pageUrl, name: data.name, email: data.email }, location.origin);
-    else { ss.set(LEAD_KEY, { leadId: data.leadId, token: data.token }); parent.postMessage({ type: 'aik:lead', form: formId }, '*'); }
+    if (!S.staff) { ss.set(LEAD_KEY, { leadId: data.leadId, token: data.token }); parent.postMessage({ type: 'aik:lead', form: formId }, '*'); }
     go(1);
     makeRender();
   } catch (e) {
@@ -1150,6 +1165,32 @@ async function submit() {
     S.ts = '';
     render();
     announce(e.message);
+  }
+}
+
+// Calculator: kontakt kupca ispod rezultata pravi lead iz skice (ista slika i video), pa portal pokaže link i QR.
+async function publishPage() {
+  if (S.pubBusy || S.published || !S.lead || S.staffReadOnly || !staffContactOk()) return;
+  S.pubBusy = true;
+  S.pubError = '';
+  render();
+  try {
+    const c = S.contact;
+    const res = await fetch('/api/portal/calculator/publish', {
+      method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ leadId: S.lead.leadId, name: c.name, email: c.email, phone: c.phone, consent: !!c.consent, sms: !!c.sms, mkt: !!c.smsMarketing }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Something went wrong.');
+    S.published = data;
+    parent.postMessage({ type: 'aik:staff-done', formId, leadId: data.leadId, pageUrl: data.pageUrl, name: data.name, email: data.email }, location.origin);
+    announce('Unique page created');
+  } catch (e) {
+    S.pubError = e.message;
+    announce(e.message);
+  } finally {
+    S.pubBusy = false;
+    render();
   }
 }
 

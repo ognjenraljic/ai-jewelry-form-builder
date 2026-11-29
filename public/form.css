@@ -420,3 +420,8 @@ button.filmtile:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(
 .staff-made { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); font-size: 14px; color: var(--ink); }
 .staff-made b { color: var(--accent); }
 .check a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.staffsend { margin: 22px 0 0; padding: 18px 16px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.staffsend h2 { margin: 0 0 4px; font-size: 20px; }
+.staffsend .sub { margin: 0 0 14px; text-align: left; }
+.staffsend .foot { position: static; margin-top: 8px; }
+.staff-made { margin-top: 18px; }

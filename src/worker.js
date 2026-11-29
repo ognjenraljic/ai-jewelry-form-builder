@@ -268,23 +268,21 @@ async function createLead(request, env, ctx, staff = null) {
     if (!owner || owner.client_id !== staff.clientId) return json({ error: 'Form not found.' }, 404);
   }
 
-  const name = clean(fd.get('name'), 80);
-  const email = clean(fd.get('email'), 120).toLowerCase();
-  const phone = clean(fd.get('phone'), 30);
-  if (name.length < 2) return json({ error: 'Please enter your name.' }, 400);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ error: 'Please enter a valid email.' }, 400);
-  if (phone.replace(/\D/g, '').length < 7) return json({ error: 'Please enter a valid phone number.' }, 400);
-  if (fd.get('consent') !== 'yes') return json({ error: 'Please accept to be contacted.' }, 400);
+  // Skica (30.11.2026): zlatar prvo napravi sliku i video, kontakt kupca se upisuje tek pri objavi (publishDraft).
+  const draft = !!staff?.draft;
+  const name = draft ? 'In-store draft' : clean(fd.get('name'), 80);
+  const email = draft ? '' : clean(fd.get('email'), 120).toLowerCase();
+  const phone = draft ? '' : clean(fd.get('phone'), 30);
+  if (!draft) {
+    if (name.length < 2) return json({ error: 'Please enter your name.' }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ error: 'Please enter a valid email.' }, 400);
+    if (phone.replace(/\D/g, '').length < 7) return json({ error: 'Please enter a valid phone number.' }, 400);
+    if (fd.get('consent') !== 'yes') return json({ error: 'Please accept to be contacted.' }, 400);
+  }
   const ip = request.headers.get('cf-connecting-ip') || 'local';
   if (!staff && !(await turnstileOk(env, fd.get('cf-turnstile-response'), ip))) return json({ error: 'Please confirm you are human and try again.' }, 400);
   // A2P 10DLC: SMS pristanak je neobavezan; čuva se sa vremenom, IP-om, stranicom i tačnim tekstom (dokaz za registraciju i TCPA).
-  const ct = contactTexts(form);
-  const consent = {
-    contact: 1, sms: fd.get('sms_consent') === 'yes' ? 1 : 0, mkt: fd.get('sms_marketing') === 'yes' ? 1 : 0,
-    at: Date.now(), ip, page: clean(request.headers.get('referer') || '', 300),
-    text: { contact: ct.consent, sms: ct.smsConsent, mkt: ct.smsMarketing },
-    ...(staff ? { by: 'store' } : {}), // pristanke je potvrdio zlatar u ime kupca
-  };
+  const consent = draft ? null : consentOf(form, request, ip, fd.get('sms_consent') === 'yes', fd.get('sms_marketing') === 'yes', !!staff);
 
   let answers;
   try { answers = JSON.parse(fd.get('answers') || '{}'); } catch { return json({ error: 'Invalid answers.' }, 400); }
@@ -324,10 +322,11 @@ async function createLead(request, env, ctx, staff = null) {
   const pageKey = rid(24);
   const ins = await env.DB.prepare(
     // lead_no (25.11.2026): sljedeći redni broj radnje u istom upisu (D1 izvršava jedan upis odjednom, pa nema duplikata).
-    `INSERT INTO leads (id, form_id, token, name, email, phone, answers, ip, ip_net, created_at, page_key, consent, lead_no, source)
-     SELECT ?,?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(l2.lead_no), 0) + 1 FROM leads l2 JOIN forms f2 ON f2.id = l2.form_id WHERE f2.client_id = (SELECT client_id FROM forms WHERE id = ?)), ?
+    // Skica nema lead_no (broj se dodjeljuje pri objavi, da neobjavljene skice ne prave rupe u brojevima).
+    `INSERT INTO leads (id, form_id, token, name, email, phone, answers, ip, ip_net, created_at, page_key, consent, lead_no, source, draft_at, archived_at)
+     SELECT ?,?,?,?,?,?,?,?,?,?,?,?, ${draft ? 'NULL' : '(SELECT COALESCE(MAX(l2.lead_no), 0) + 1 FROM leads l2 JOIN forms f2 ON f2.id = l2.form_id WHERE f2.client_id = (SELECT client_id FROM forms WHERE id = ?))'}, ?, ?, ?
      WHERE (SELECT COUNT(*) FROM leads WHERE ip_net = ? AND created_at > ?) < ?`
-  ).bind(id, form.id, token, name, email, phone, JSON.stringify(answers), ip, net, Date.now(), pageKey, JSON.stringify(consent), form.id, staff ? 'calculator' : null, net, Date.now() - 3600_000, limit).run();
+  ).bind(id, form.id, token, name, email, phone, JSON.stringify(answers), ip, net, Date.now(), pageKey, consent ? JSON.stringify(consent) : null, ...(draft ? [] : [form.id]), staff ? 'calculator' : null, draft ? Date.now() : null, draft ? Date.now() : null, net, Date.now() - 3600_000, limit).run();
   if (!ins.meta.changes) return json({ error: 'Too many requests. Please try again later.' }, 429);
 
   // Fotografije tek poslije upisa, pa nema fajlova bez upita.
@@ -342,14 +341,67 @@ async function createLead(request, env, ctx, staff = null) {
   if (refKey || Object.keys(files).length) {
     await env.DB.prepare('UPDATE leads SET ref_key = ?, files = ? WHERE id = ?').bind(refKey, Object.keys(files).length ? JSON.stringify(files) : null, id).run();
   }
+  const origin = new URL(request.url).origin;
+  // Skica ostaje potpuno nevidljiva: bez događaja, poruka ponude, obavještenja i GHL-a, sve to ide tek pri objavi.
+  if (draft) return json({ leadId: id, token, maxRenders: form.maxRenders });
+  // Cijeli niz ide u waitUntil (poziv poslije odgovora se ne bi izvršio).
+  const after = afterLeadCreated(env, ctx, id, origin, answers);
+  ctx?.waitUntil?.(after);
+  return json({ leadId: id, token, maxRenders: form.maxRenders, ...(staff ? { pageUrl: `${origin}/p/${pageKey}`, name, email } : {}) });
+}
+
+function consentOf(form, request, ip, sms, mkt, byStore) {
+  const ct = contactTexts(form);
+  return {
+    contact: 1, sms: sms ? 1 : 0, mkt: mkt ? 1 : 0,
+    at: Date.now(), ip, page: clean(request.headers.get('referer') || '', 300),
+    text: { contact: ct.consent, sms: ct.smsConsent, mkt: ct.smsMarketing },
+    ...(byStore ? { by: 'store' } : {}), // pristanke je potvrdio zlatar u ime kupca
+  };
+}
+
+// Sve što slijedi poslije nastanka leada (isto za upit sa forme, Calculator i objavu skice).
+async function afterLeadCreated(env, ctx, id, origin, answers) {
   await logEvent(env, id, 'created', { piece: typeof answers.type === 'string' ? answers.type.slice(0, 40) : null });
   // Prva quote poruka (Estimated price) se napiše odmah sa upitom (Ognjen 19.11.2026); cron je mreža sigurnosti.
   // Poslije nje radnja dobija mejl sa leadom i gotovom porukom (21.11.2026), ako ima upisane adrese za obavještenja.
-  const origin = new URL(request.url).origin;
-  ctx?.waitUntil?.(autoQuote(env, id, origin).catch((e) => console.error('auto quote', id, e.message))
+  await autoQuote(env, id, origin).catch((e) => console.error('auto quote', id, e.message))
     .then(() => alertShop(env, id, origin)).catch((e) => console.error('lead alert', id, e.message))
-    .then(() => ghlSyncLead(env, id, origin)).catch((e) => console.error('ghl', id, e.message)));
-  return json({ leadId: id, token, maxRenders: form.maxRenders, ...(staff ? { pageUrl: `${origin}/p/${pageKey}`, name, email } : {}) });
+    .then(() => ghlSyncLead(env, id, origin)).catch((e) => console.error('ghl', id, e.message));
+}
+
+// Objava skice (30.11.2026): zlatar je pokazao sliku i video, pa upisuje kontakt kupca i pravi unique page.
+// Isti lead (slika i video ostaju), created_at = trenutak objave, pa se lead ponaša kao nov.
+async function publishDraft(request, env, ctx, clientId) {
+  const b = await request.json().catch(() => ({}));
+  const lead = /^[a-z0-9]{6,40}$/.test(String(b.leadId || '')) ? await env.DB.prepare(
+    `SELECT l.id, l.form_id, l.answers, l.page_key, l.draft_at FROM leads l JOIN forms f ON f.id = l.form_id WHERE l.id = ? AND f.client_id = ? AND l.source = 'calculator'`
+  ).bind(b.leadId, clientId).first() : null;
+  if (!lead) return json({ error: 'Design not found.' }, 404);
+  if (!lead.draft_at) return json({ error: 'A page was already created for this design.' }, 400);
+  const form = await loadForm(env, lead.form_id);
+  if (!form) return json({ error: 'That form is archived or turned off.' }, 400);
+  const name = clean(b.name, 80);
+  const email = clean(b.email, 120).toLowerCase();
+  const phone = clean(b.phone, 30);
+  if (name.length < 2) return json({ error: 'Please enter the customer\'s name.' }, 400);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ error: 'Please enter a valid email.' }, 400);
+  if (phone.replace(/\D/g, '').length < 7) return json({ error: 'Please enter a valid phone number.' }, 400);
+  if (b.consent !== true) return json({ error: 'Please confirm the customer accepted the terms.' }, 400);
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+  const consent = consentOf(form, request, ip, b.sms === true, b.mkt === true, true);
+  const now = Date.now();
+  const up = await env.DB.prepare(
+    `UPDATE leads SET name = ?, email = ?, phone = ?, consent = ?, created_at = ?, archived_at = NULL, draft_at = NULL,
+       lead_no = (SELECT COALESCE(MAX(l2.lead_no), 0) + 1 FROM leads l2 JOIN forms f2 ON f2.id = l2.form_id WHERE f2.client_id = ?)
+     WHERE id = ? AND draft_at IS NOT NULL`
+  ).bind(name, email, phone, JSON.stringify(consent), now, clientId, lead.id).run();
+  if (!up.meta.changes) return json({ error: 'A page was already created for this design.' }, 400);
+  const origin = new URL(request.url).origin;
+  let answers = {};
+  try { answers = JSON.parse(lead.answers) || {}; } catch {}
+  ctx?.waitUntil?.(afterLeadCreated(env, ctx, lead.id, origin, answers));
+  return json({ leadId: lead.id, pageUrl: `${origin}/p/${lead.page_key}`, name, email });
 }
 
 // Mjesto za render se zauzima jednim upisom: prolazi samo ako upit nije potrošio limit i nema rendera u toku.
@@ -364,7 +416,7 @@ const CATCHUP_QUOTES = 16;
 const ORIGIN = 'https://jewelrylead.com/';
 async function catchUp(env) {
   const now = Date.now();
-  const leads = (await env.DB.prepare(`SELECT l.* FROM leads l WHERE l.created_at < ? AND l.created_at > ?
+  const leads = (await env.DB.prepare(`SELECT l.* FROM leads l WHERE l.created_at < ? AND l.created_at > ? AND l.draft_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM renders r WHERE r.lead_id = l.id AND r.kind IS NULL) ORDER BY l.created_at LIMIT ${CATCHUP_RENDERS}`).bind(now - 3 * 60_000, now - 864e5).all()).results;
   for (const lead of leads) await serverFirstRender(env, lead).catch((e) => console.error('catch-up render', lead.id, e.message));
   // Quote poruke za SVAKI upit koji ih još nema (Ognjen 19.11. i 24.11.2026: "retroaktivno za sve, napisane ne dirati"):
@@ -392,7 +444,7 @@ async function catchUp(env) {
   await healthSweep(env).catch((e) => console.error('health sweep', e.message));
   if (pikaOn(env)) {
     const need = (await env.DB.prepare(`SELECT l.* FROM leads l JOIN renders r ON r.lead_id = l.id AND r.n = 1 AND r.kind IS NULL AND r.status = 'ok' AND (r.checking IS NULL)
-        WHERE l.created_at > ? AND r.created_at < ? AND NOT EXISTS (SELECT 1 FROM films f WHERE f.lead_id = l.id) ORDER BY l.created_at LIMIT ${CATCHUP_FILMS}`).bind(now - 864e5, now - 60_000).all()).results;
+        WHERE l.created_at > ? AND l.draft_at IS NULL AND r.created_at < ? AND NOT EXISTS (SELECT 1 FROM films f WHERE f.lead_id = l.id) ORDER BY l.created_at LIMIT ${CATCHUP_FILMS}`).bind(now - 864e5, now - 60_000).all()).results;
     for (const lead of need) {
       const form = await loadForm(env, lead.form_id);
       if (autoFilm(env, form)) await startLeadFilm(env, lead, form, 1, { auto: true }).catch((e) => console.error('catch-up film', lead.id, e.message));
@@ -1538,7 +1590,7 @@ async function adminOverview(request, env) {
   if (!(await isAdmin(request, env))) return json({ error: 'Not allowed.' }, 403);
   const start = monthStart();
   const [leads, renders, links, tests, month] = await env.DB.batch([
-    env.DB.prepare('SELECT form_id, COUNT(*) AS leads, MAX(created_at) AS last_lead FROM leads GROUP BY form_id'),
+    env.DB.prepare('SELECT form_id, COUNT(*) AS leads, MAX(created_at) AS last_lead FROM leads WHERE draft_at IS NULL GROUP BY form_id'),
     env.DB.prepare("SELECT l.form_id, SUM(CASE WHEN r.status = 'ok' THEN 1 ELSE 0 END) AS renders, SUM(r.cost_usd) AS cost FROM renders r JOIN leads l ON l.id = r.lead_id GROUP BY l.form_id"),
     env.DB.prepare("SELECT client_id, MAX(started_at) AS created_at FROM portal_sessions WHERE kind = 'client' AND ended_at IS NULL AND (expires_at = 0 OR expires_at > ?) GROUP BY client_id").bind(Date.now()),
     env.DB.prepare("SELECT form_id, COUNT(*) AS tests, SUM(cost_usd) AS cost FROM test_renders WHERE status = 'ok' GROUP BY form_id"),
@@ -1629,6 +1681,15 @@ async function portalApi(request, env, p, secure, ctx) {
   if (p === '/api/portal/calculator/lead' && request.method === 'POST') {
     if (sess.kind === 'view-as') return json({ error: 'Admin view is read-only.' }, 403);
     return createLead(request, env, ctx, { clientId: client.id });
+  }
+  // Skica: prvo slika i video, kontakt kupca tek pri objavi (30.11.2026). Render košta, pa admin pregled to ne može.
+  if (p === '/api/portal/calculator/draft' && request.method === 'POST') {
+    if (sess.kind === 'view-as') return json({ error: 'Admin view is read-only.' }, 403);
+    return createLead(request, env, ctx, { clientId: client.id, draft: true });
+  }
+  if (p === '/api/portal/calculator/publish' && request.method === 'POST') {
+    if (sess.kind === 'view-as') return json({ error: 'Admin view is read-only.' }, 403);
+    return publishDraft(request, env, ctx, client.id);
   }
 
   if (p === '/api/portal/me' && request.method === 'GET') {
@@ -1858,7 +1919,7 @@ async function portalApi(request, env, p, secure, ctx) {
     const q = clean(u.searchParams.get('q'), 80).toLowerCase();
     // Arhivirani leadovi (24.11.2026) nisu u listi ni u brojevima; ?archived=1 pokazuje samo njih (za vraćanje).
     const archivedView = u.searchParams.get('archived') === '1';
-    const live = archivedView ? 'l.archived_at IS NOT NULL' : 'l.archived_at IS NULL';
+    const live = archivedView ? 'l.archived_at IS NOT NULL AND l.draft_at IS NULL' : 'l.archived_at IS NULL';
     const where = ['f.client_id = ?', 'l.created_at < ?', live];
     const args = [client.id, before];
     if (LEAD_STATUSES.includes(status)) { where.push(status === 'new' ? "(l.status IS NULL OR l.status = 'new')" : 'l.status = ?'); if (status !== 'new') args.push(status); }
@@ -1909,7 +1970,7 @@ async function portalApi(request, env, p, secure, ctx) {
     // Tagovi i budžeti sa brojem upita (za čipove filtera), za sve upite zlatara.
     env.DB.prepare(`SELECT jt.value AS t, COUNT(*) AS n FROM leads l JOIN forms f ON f.id = l.form_id, json_each(COALESCE(l.tags, '[]')) jt WHERE f.client_id = ? AND l.archived_at IS NULL GROUP BY jt.value ORDER BY n DESC LIMIT 40`).bind(client.id).all(),
     env.DB.prepare(`SELECT json_extract(l.answers, '$.budget') AS b, COUNT(*) AS n FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND ${live} AND json_extract(l.answers, '$.budget') IS NOT NULL GROUP BY b`).bind(client.id).all(),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.archived_at IS NOT NULL').bind(client.id).first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.archived_at IS NOT NULL AND l.draft_at IS NULL').bind(client.id).first(),
     ]);
     const leads = leadRes.results;
     const bcfg = bookingSettings(parseJson(client.data).booking);
@@ -3351,7 +3412,7 @@ async function quoHook(request, env, ctx, hookKey) {
   } else if (ev.type === 'message.received') {
     const from = toE164(cx.senderIdentifier);
     const word = String(res.text || '').toUpperCase().replace(/[^A-Z]/g, '');
-    const cands = from ? (await env.DB.prepare(`SELECT l.id, l.phone FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.phone IS NOT NULL ORDER BY l.created_at DESC LIMIT 1000`).bind(client.id).all()).results : [];
+    const cands = from ? (await env.DB.prepare(`SELECT l.id, l.phone FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.phone IS NOT NULL AND l.draft_at IS NULL ORDER BY l.created_at DESC LIMIT 1000`).bind(client.id).all()).results : [];
     const lead = cands.find((c) => digits10(c.phone) === digits10(from)) || null;
     if (from && STOP_WORDS.includes(word)) {
       await env.DB.prepare('INSERT OR REPLACE INTO sms_optouts (client_id, phone, at, source) VALUES (?, ?, ?, ?)').bind(client.id, from, now, 'reply').run();
@@ -4233,7 +4294,7 @@ async function renderStats(request, env, url) {
 async function adminLeads(request, env, url) {
   if (!(await isAdmin(request, env))) return json({ error: 'Not allowed.' }, 403);
   const before = Number(url?.searchParams.get('before')) || Date.now() + 1;
-  const leads = (await env.DB.prepare(`SELECT id, form_id, name, email, phone, answers, ref_key, files, created_at, status FROM leads WHERE created_at < ? ORDER BY created_at DESC LIMIT ${PAGE_SIZE + 1}`).bind(before).all()).results;
+  const leads = (await env.DB.prepare(`SELECT id, form_id, name, email, phone, answers, ref_key, files, created_at, status FROM leads WHERE draft_at IS NULL AND created_at < ? ORDER BY created_at DESC LIMIT ${PAGE_SIZE + 1}`).bind(before).all()).results;
   const more = leads.length > PAGE_SIZE;
   const page = leads.slice(0, PAGE_SIZE);
   const oldest = page.length ? page[page.length - 1].created_at : before;
@@ -4244,7 +4305,7 @@ async function adminLeads(request, env, url) {
   for (const r of renders) (byLead[r.lead_id] ||= []).push(r);
   // Zbirovi iz cijele baze (ne iz jedne stranice).
   const [t1, t2, t3] = await env.DB.batch([
-    env.DB.prepare('SELECT COUNT(*) AS n FROM leads'),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM leads WHERE draft_at IS NULL'),
     env.DB.prepare("SELECT SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) AS renders, SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors, COALESCE(SUM(cost_usd), 0) AS cost FROM renders"),
     env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(cost_usd), 0) AS cost FROM test_renders WHERE status = 'ok'"),
   ]);
@@ -4392,7 +4453,7 @@ function pageInfo(l) {
 }
 async function leadPage(request, env, ctx, key, url) {
   const row = await env.DB.prepare(`SELECT l.*, f.data AS form_data, c.id AS client_id, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id
-      LEFT JOIN clients c ON c.id = f.client_id WHERE l.page_key = ?`).bind(key).first();
+      LEFT JOIN clients c ON c.id = f.client_id WHERE l.page_key = ? AND l.draft_at IS NULL`).bind(key).first();
   if (!row) return notFoundPage();
   const d = await pageData(env, row, key, url);
   const html = leadPageHtml(d);
@@ -4479,7 +4540,7 @@ const pageAssistantOn = (env) => env.PAGE_ASSISTANT !== '0';
 async function pageChat(request, env, ctx, key, url) {
   if (!pageAssistantOn(env)) return json({ on: false });
   const row = await env.DB.prepare(`SELECT l.*, f.data AS form_data, c.id AS client_id, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id
-      LEFT JOIN clients c ON c.id = f.client_id WHERE l.page_key = ?`).bind(key).first();
+      LEFT JOIN clients c ON c.id = f.client_id WHERE l.page_key = ? AND l.draft_at IS NULL`).bind(key).first();
   if (!row) return json({ error: 'Not found' }, 404);
   const settings = assistantSettings(parseJson(row.client_data));
   if (!row.client_id || !settings.page) return json({ on: false });
@@ -4628,7 +4689,7 @@ async function portalBookings(env, client) {
 const BOOKINGS_PER_LEAD_DAY = 8;
 function pageRow(env, key) {
   return env.DB.prepare(`SELECT l.*, f.data AS form_data, c.id AS client_id, c.name AS client_name, c.data AS client_data
-      FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.page_key = ?`).bind(key).first();
+      FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.page_key = ? AND l.draft_at IS NULL`).bind(key).first();
 }
 const bookingOf = (row) => bookingSettings(parseJson(row.client_data).booking);
 const tzLabel = (tz) => (TIMEZONES.find(([k]) => k === tz) || [, tz])[1];
