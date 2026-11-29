@@ -191,6 +191,7 @@ async function route(request, env, ctx, url) {
   if (p === '/api/admin/leads' && request.method === 'GET') return adminLeads(request, env, url);
   if (p === '/api/admin/render-stats' && request.method === 'GET') return renderStats(request, env, url);
   if (p === '/api/admin/pika-balance' && request.method === 'GET') return pikaBalanceRoute(request, env);
+  if (p === '/api/live-stats' && request.method === 'GET') return liveStats(request, env);
   if ((m = p.match(/^\/api\/admin\/demo-requests\/([a-z0-9]+)\/handled$/)) && request.method === 'POST') return demoHandled(request, env, m[1]);
   if (p.startsWith('/media/') && read) return media(request, env, p.slice(7));
   if (p.startsWith('/api/')) return json({ error: 'Not found' }, 404);
@@ -3875,6 +3876,43 @@ async function pikaBalanceRoute(request, env) {
   } catch (err) {
     return json({ on: true, error: String(err.message || err).slice(0, 160) }, 502);
   }
+}
+
+// Zbirni brojevi za Limbus (29.11.2026): samo brojke, bez ijednog imena, mejla, telefona, odgovora ili id-ja.
+// Zaseban secret STATS_TOKEN u zaglavlju x-stats-token (ne ADMIN_TOKEN, ne kolačić); bez secreta ruta ne postoji (404).
+// "Danas" je po zoni America/Denver. Arhivirani leadovi se ne broje. docs/live-stats.md
+async function liveStats(request, env) {
+  if (!env.STATS_TOKEN) return json({ error: 'Not found' }, 404);
+  if (!safeEqual(request.headers.get('x-stats-token'), env.STATS_TOKEN)) return json({ error: 'Not allowed.' }, 401);
+  const tz = 'America/Denver';
+  const now = Date.now();
+  const t0 = zonedToUtc(zonedYmd(now, tz), '00:00', tz);
+  const d7 = now - 7 * 864e5;
+  const d24 = now - 864e5;
+  const one = (sql, ...b) => env.DB.prepare(sql).bind(...b);
+  const [leadsR, rendersR, rmsR, filmsR, apptR, depR] = await env.DB.batch([
+    one(`SELECT SUM(created_at >= ?) AS today, COUNT(*) AS d7, SUM(status = 'won') AS won7 FROM leads WHERE archived_at IS NULL AND created_at >= ?`, t0, d7),
+    one(`SELECT SUM(created_at >= ?) AS today, SUM(status = 'error' AND created_at >= ?) AS failed24h, COALESCE(SUM(CASE WHEN created_at >= ? THEN cost_usd END), 0) AS cost_today, COALESCE(SUM(cost_usd), 0) AS cost_d7 FROM renders WHERE created_at >= ?`, t0, d24, t0, d7),
+    one(`SELECT ms FROM renders WHERE status = 'ok' AND ms IS NOT NULL AND created_at >= ? ORDER BY ms`, t0),
+    one(`SELECT SUM(created_at >= ?) AS today, COALESCE(SUM(CASE WHEN created_at >= ? THEN cost_usd END), 0) AS cost_today, COALESCE(SUM(cost_usd), 0) AS cost_d7 FROM films WHERE created_at >= ?`, t0, t0, d7),
+    one(`SELECT SUM(start_at >= ? AND start_at < ? AND status IN ('booked', 'done')) AS today, SUM(start_at >= ? AND start_at < ? AND status = 'booked') AS upcoming7, SUM(start_at >= ? AND start_at < ? AND status = 'noshow') AS noshow7 FROM appointments WHERE start_at >= ? AND start_at < ?`, t0, t0 + 864e5, now, now + 7 * 864e5, d7, now, d7, now + 7 * 864e5),
+    one(`SELECT COUNT(*) AS n FROM leads WHERE archived_at IS NULL AND deposit IS NOT NULL AND json_extract(deposit, '$.paidAt') >= ?`, d7),
+  ]);
+  const L = leadsR.results[0], R = rendersR.results[0], F = filmsR.results[0], A = apptR.results[0];
+  const ms = rmsR.results.map((x) => x.ms);
+  let pika = null;
+  if (pikaOn(env)) { try { pika = (await pikaBalance(env)).usd; } catch { pika = null; } }
+  const usd = (n) => Math.round((n || 0) * 100) / 100;
+  return json({
+    ok: true, at: now, tz,
+    leads: { today: L.today || 0, d7: L.d7 || 0, won7: L.won7 || 0, archived_excluded: true },
+    renders: { today: R.today || 0, failed24h: R.failed24h || 0, median_ms_today: ms.length ? ms[Math.floor((ms.length - 1) / 2)] : null, cost_today: usd(R.cost_today) },
+    films: { today: F.today || 0, cost_today: usd(F.cost_today) },
+    appointments: { today: A.today || 0, upcoming7: A.upcoming7 || 0, noshow7: A.noshow7 || 0 },
+    deposits: { d7: depR.results[0].n || 0 },
+    pika: { balance: pika },
+    cost: { today: usd(R.cost_today + F.cost_today), d7: usd(R.cost_d7 + F.cost_d7) },
+  });
 }
 
 // Koliko stvarno traju renderi (cilj Ognjena 16.11: skoro uvijek ispod 9 s). Samo admin: /api/admin/render-stats?days=7
