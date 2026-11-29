@@ -19,9 +19,12 @@ const safe = (fn) => { try { return fn(); } catch { return null; } };
 
 const STATUSES = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
 const P = { me: null, bookings: null, leads: [], tab: 'leads', form: '', piece: '', pieces: {}, video: '', videoModels: [], status: '', q: '', next: null, counts: {}, days: {}, day: '', range: 'last14', shift: 0, loadingMore: false, loading: false, loadError: '', onboardingFlow: false, tag: '', budget: '', archivedView: false, archivedCount: 0, tagCounts: {}, budgets: {}, calView: safe(() => localStorage.getItem('jl_cal_view') === '1') || false, stats: null, statsPeriod: 'month', notif: null, flow: {}, mi: {} };
+// Vrijeme radnje za sva vremena u portalu (29.11.2026: "da to bude njihov local time"); bez zone = zona pregledača.
+const tzOf = () => P.me?.tz || '';
+const stz = (t, o, fn = 'toLocaleString') => { const tz = tzOf(); try { return new Date(t)[fn]('en-US', tz ? { ...o, timeZone: tz } : o); } catch { return new Date(t)[fn]('en-US', o); } };
 // Kalendar je uvijek cijeli mjesec (Ognjen 24.11.2026: poslije ponovnog učitavanja je pokazivao samo zadnjih 14 dana, tri reda).
 if (P.calView) P.range = 'month';
-const day = (t) => new Date(t).toLocaleDateString('en-US', { dateStyle: 'medium' });
+const day = (t) => stz(t, { dateStyle: 'medium' }, 'toLocaleDateString');
 // Dan upita u zoni pregledača (isto kao server sa ?tz=), da zlatar prati koliko mu dolazi dnevno.
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const keyDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -247,7 +250,8 @@ function quoteSendBlock(l, key) {
   const s = l.quoteSend;
   if (!s) return '';
   const via = [...new Set([s.via?.text, s.via?.email].filter(Boolean).map((v) => VIA[v]))].join(' / ');
-  const when = (t) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  // Vrijeme radnje, isto kao Workflow box (29.11.2026).
+  const when = (t) => stz(t, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const off = readOnly() || !s.can;
   if (s.sent) {
     const failed = s.sent.textFailed;
@@ -727,7 +731,7 @@ function savedLabel(q) {
   if (q.saving) return 'Saving…';
   if (q.saveError) return q.saveError;
   if (!q.savedAt) return '';
-  return `${q.edited ? 'Edited' : 'Saved'} ${new Date(q.savedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  return `${q.edited ? 'Edited' : 'Saved'} ${stz(q.savedAt, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
 }
 function showSaved(key) {
   const el = app.querySelector(`[data-qsaved="${CSS.escape(key)}"]`);
@@ -1597,7 +1601,7 @@ function leadsView(resultsOnly = false) {
 
 // Stranica kupca (19.11.2026): link ispod slike, otvaranje bez brojanja posjete, posjete i klikovi na Deposit / Book.
 const ACTION_LABEL = { deposit: 'Asked to place a deposit', appointment: 'Asked for an appointment' };
-const when = (t) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const when = (t) => stz(t, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Praćenje narudžbe (23.11.2026): Won lead ima broj narudžbe i fazu izrade; kupac je vidi na sajtu radnje
 // (broj + svoj mejl). Klik na fazu je pomjera, poruka kupcu se čuva kad se polje napusti.
 const ORDER_LABELS = ['Order placed', 'CAD approved', 'Wax & cast', 'Stone setting', 'Polish', 'Ready for pick up'];
@@ -1614,12 +1618,12 @@ function orderBox(l) {
   const o = l.order;
   if (!o || l.status !== 'won') return '';
   const ro = readOnly();
-  const steps = o.stages.map((s, i) => `<li class="ord-s ${i < o.stage ? 'done' : i === o.stage ? 'now' : ''}"><button type="button" data-order-stage="${i}" data-order-lead="${esc(l.id)}" ${ro ? 'disabled' : ''} aria-pressed="${i === o.stage}" title="${s.at ? `Reached ${esc(when(s.at))}` : `Move the order to ${esc(s.label)}`}"><i aria-hidden="true"></i><span>${esc(s.label || ORDER_LABELS[i])}</span>${s.at ? `<small>${esc(new Date(s.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</small>` : ''}</button></li>`).join('');
+  const steps = o.stages.map((s, i) => `<li class="ord-s ${i < o.stage ? 'done' : i === o.stage ? 'now' : ''}"><button type="button" data-order-stage="${i}" data-order-lead="${esc(l.id)}" ${ro ? 'disabled' : ''} aria-pressed="${i === o.stage}" title="${s.at ? `Reached ${esc(when(s.at))}` : `Move the order to ${esc(s.label)}`}"><i aria-hidden="true"></i><span>${esc(s.label || ORDER_LABELS[i])}</span>${s.at ? `<small>${esc(stz(s.at, { month: 'short', day: 'numeric' }, 'toLocaleDateString'))}</small>` : ''}</button></li>`).join('');
   return `<div class="ord" data-order-box="${esc(l.id)}">
     <div class="ord-top"><p class="ord-t">Order <b>${esc(o.no)}</b>${copyBtn(o.no, 'order ID')}</p><span class="ord-saved" role="status" aria-live="polite"></span></div>
     <ol class="ord-steps">${steps}</ol>
     ${o.stage === o.stages.length - 1 ? `<div class="ord-pick">${o.pickedAt
-      ? `<p class="ord-picked"><b>Picked up</b> ${esc(new Date(o.pickedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}${ro ? '' : ` <button type="button" class="linkbtn" data-order-pick="0" data-order-lead="${esc(l.id)}">Undo</button>`}</p>`
+      ? `<p class="ord-picked"><b>Picked up</b> ${esc(stz(o.pickedAt, { month: 'short', day: 'numeric' }, 'toLocaleDateString'))}${ro ? '' : ` <button type="button" class="linkbtn" data-order-pick="0" data-order-lead="${esc(l.id)}">Undo</button>`}</p>`
       : `<button type="button" class="btn small primary" data-order-pick="1" data-order-lead="${esc(l.id)}" ${ro ? 'disabled' : ''}>Mark picked up</button><span class="faint">When the customer has the piece. This starts the thank-you and review request.</span>`}</div>` : ''}
     <div class="ord-flags">
       <label><input type="checkbox" data-order-flag="gift" data-order-lead="${esc(l.id)}" ${o.gift ? 'checked' : ''} ${ro ? 'disabled' : ''} /> Gift or surprise</label>
@@ -1742,7 +1746,7 @@ function ghlCard() {
 function ghlFailedView(list) {
   if (!list.length) return '<p class="faint">No failed leads.</p>';
   return `<div class="ghl-failed"><div class="ghl-acts"><button type="button" class="btn small primary" data-act="ghl-retry">Retry failed (${list.length})</button><span class="faint">Leads tried 5 times stop on their own; Retry sends them again.</span></div>
-    <ul>${list.map((f) => `<li><b>${esc(f.ref || '')}</b> ${esc(f.name)} <span class="faint">${esc(new Date(f.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))} · ${f.tries} tries</span><br /><span class="ghl-bad">${esc(f.error || '')}</span></li>`).join('')}</ul></div>`;
+    <ul>${list.map((f) => `<li><b>${esc(f.ref || '')}</b> ${esc(f.name)} <span class="faint">${esc(stz(f.at, { month: 'short', day: 'numeric' }, 'toLocaleDateString'))} · ${f.tries} tries</span><br /><span class="ghl-bad">${esc(f.error || '')}</span></li>`).join('')}</ul></div>`;
 }
 // Proizvodna tabla za radnike (25.11.2026): poseban pipeline, kartice samo sa brojem narudžbe i specifikacijama.
 const GHL_ORDER_LABELS = [['placed', 'Order placed'], ['cad', 'CAD approved'], ['cast', 'Wax & cast'], ['setting', 'Stone setting'], ['polish', 'Polish'], ['ready', 'Ready for pick up']];
@@ -2217,7 +2221,7 @@ function leadHead(l, sel) {
   const initials = (String(l.name).match(/[\p{L}\p{N}]+/gu) || ['?']).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const ref = l.ref ? `<span class="lead-ref" title="Lead ID: search it here or in GoHighLevel">${esc(l.ref)}${copyBtn(l.ref, 'lead ID')}</span>` : '';
   const pills = `${l.source === 'calculator' ? '<span class="pill" title="Made in the Calculator tab, with the customer in the store">In store</span>' : ''}${l.quoteSend?.toApprove ? `<button type="button" class="pill to-approve" data-act="approve-open" data-qk="${esc(l.id)}|p">To approve</button>` : ''}`;
-  const date = esc(new Date(l.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }));
+  const date = esc(stz(l.created_at, { dateStyle: 'medium', timeStyle: 'short' }));
   const form = esc(l.form);
   const sep = '<i class="lh-sep" aria-hidden="true">·</i>';
   const a = areaOf(l.phone);
@@ -2300,7 +2304,7 @@ function archiveDialog(l) {
     const piece = (l.details || []).find((d) => /^piece$/i.test(d.label))?.value || '';
     el.innerHTML = `<form method="dialog"><h2>Archive this lead?</h2>
       <div class="arch-lead">${last ? `<img src="${esc(last.url)}" alt="" width="72" height="72" />` : '<span class="arch-noimg" aria-hidden="true"></span>'}
-        <div><b>${esc(l.name)}</b><span>${esc([piece, new Date(l.created_at).toLocaleDateString('en-US', { dateStyle: 'medium' })].filter(Boolean).join(' · '))}</span><span>${esc(l.email)}</span><span>${esc(l.phone || '')}</span></div></div>
+        <div><b>${esc(l.name)}</b><span>${esc([piece, stz(l.created_at, { dateStyle: 'medium' }, 'toLocaleDateString')].filter(Boolean).join(' · '))}</span><span>${esc(l.email)}</span><span>${esc(l.phone || '')}</span></div></div>
       <p>It leaves your leads, counts, stats and notifications. Nothing is deleted, and you can bring it back from the Archived filter.</p>
       <label class="arch-type"><span>Type <b>CONFIRM</b> to archive ${esc(l.name)}</span><input class="jl-input" name="word" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CONFIRM" /></label>
       <div class="jl-actions"><button class="jl-button" value="cancel" formnovalidate>Cancel</button><button class="jl-button primary arch-go" value="ok" disabled>Archive lead</button></div></form>`;
@@ -2557,7 +2561,7 @@ function notifView() {
     const head = k !== last ? `<h3 class="day-head"><span>${esc(dayTitle(k))}</span></h3>` : '';
     last = k;
     const g = ntGroupOf(x.type, x);
-    return `${head}<button type="button" class="nt nt-${kind} ${x.at > seen ? 'is-new' : ''}" style="--ntc:${ntColor(g)}" ${x.type === 'metal_move' ? 'data-tab="metals"' : `data-see-lead="${esc(x.email)}"`}><i class="nt-ic" aria-hidden="true"></i><span class="nt-t"><small class="nt-cat">${esc(ntLabel(g))}</small>${text(x)}</span><time>${esc(new Date(x.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</time>${x.at > seen ? '<em>New</em>' : ''}</button>`;
+    return `${head}<button type="button" class="nt nt-${kind} ${x.at > seen ? 'is-new' : ''}" style="--ntc:${ntColor(g)}" ${x.type === 'metal_move' ? 'data-tab="metals"' : `data-see-lead="${esc(x.email)}"`}><i class="nt-ic" aria-hidden="true"></i><span class="nt-t"><small class="nt-cat">${esc(ntLabel(g))}</small>${text(x)}</span><time>${esc(stz(x.at, { hour: 'numeric', minute: '2-digit' }, 'toLocaleTimeString'))}</time>${x.at > seen ? '<em>New</em>' : ''}</button>`;
   }).join('');
   return `${settings}${groups}<div class="nt-list">${list}</div><p class="note">Last 30 days. Tap a notification to open the lead${count.metals ? ' (metal alerts open Metal movement)' : ''}.</p>`;
 }

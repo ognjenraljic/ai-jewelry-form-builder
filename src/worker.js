@@ -1712,6 +1712,7 @@ async function portalApi(request, env, p, secure, ctx) {
     const per = Object.fromEntries(perRows.results.map((r) => [r.form_id, r]));
     return json({
       session: { kind: sess.kind, expiresAt: sess.expires_at || null },
+      tz: bookingSettings(d.booking).tz || 'America/Denver',
       mail: mailOn(env),
       pageAssistant: pageAssistantOn(env),
       speed,
@@ -2937,6 +2938,27 @@ function historyItem(r, now, { quoReady, optSet, rows }) {
 
 // ---------- Workflow box na kartici leada (29.11.2026) ----------
 // Šta je kupac stvarno dobio i šta slijedi, za jednog leada. "Next up" koristi isti kod kao sweep (collectAutoJobs), samo bez slanja.
+// Zašto Quo korak još nije poslao ništa (29.11.2026: "zašto negdje piše Waiting"): kad će prvi put krenuti.
+const FIRST_USE = {
+  visit_3d: 'It is used only when a studio visit is booked more than 3.5 days ahead, and goes out 3 days before the visit.',
+  visit_24h: 'It goes out 24 hours before a studio visit, when the visit was booked more than a day ahead.',
+  visit_2h: 'It goes out 2 hours before a studio visit booked at least 2.5 hours ahead.',
+  call_1h: 'It goes out 1 hour before an online consultation booked at least 75 minutes ahead.',
+  call_10m: 'It goes out 10 minutes before an online consultation.',
+  appt_noshow: 'It is used when you mark a booking as No-show.',
+  appt_cancelled: 'It is used when a customer cancels a booking.',
+  appt_showed: 'It is used after a visit is marked Showed and no deposit is paid yet.',
+};
+// Termin zakazan prekasno za neke podsjetnike (isti pragovi kao apptEvents): korak se na kartici leada prikazuje kao preskočen.
+function apptSkips(a) {
+  if (a.status !== 'booked') return [];
+  const lead = a.start_at - a.created_at;
+  const H = 3600_000;
+  const out = a.kind === 'visit'
+    ? [['visit_3d', 84 * H, 'Booked less than 3 days ahead'], ['visit_24h', 26 * H, 'Booked less than a day ahead'], ['visit_2h', 150 * 60_000, 'Booked less than 2.5 hours ahead']]
+    : [['call_1h', 75 * 60_000, 'Booked less than an hour ahead'], ['call_10m', 15 * 60_000, 'Booked less than 15 minutes ahead']];
+  return out.filter(([, min]) => lead < min).map(([ev, , note], i) => ({ ev, note, sort: Number(a.created_at) + 1 + i }));
+}
 const MAIN_FLOW = ['quote_ready', 'offer_first', 'offer_24h', 'offer_final', 'offer_expired', 'offer_closeout'];
 const FLOW_NAME = { offer_first: 'Opened or not' };
 // Poslato kupcu: SMS i mejlovi koji su stvarno otišli (ili pali). GHL red nosi stvarnu isporuku (delivery); dok je nepoznata, broji se kao "preko GHL-a".
@@ -3090,7 +3112,17 @@ async function leadFlow(env, client, leadId, now = Date.now()) {
     if (MAIN_FLOW.includes(j.ev) || ['offer_unopened', 'offer_saved'].includes(j.ev) || byId.has(j.key)) continue;
     extra.push({ ev: j.ev, name: STEP_INFO[j.ev]?.name || j.ev, state: nextJob && nextJob.key === j.key ? 'next' : 'pending', at: j.sendAt });
   }
-  extra.sort((a, b) => (a.at || 1e15) - (b.at || 1e15));
+  // Podsjetnici koji se za ovaj termin ne šalju (zakazan prekasno): prigušeno, sa razlogom, da se vidi da nisu zaboravljeni.
+  if (!row.archived_at && st.on && (conf || quo)) {
+    const apptRows = (await env.DB.prepare(`SELECT id, kind, status, start_at, created_at FROM appointments WHERE client_id = ? AND lead_id = ? AND status = 'booked' AND start_at > ?`).bind(client.id, leadId, now - 3600_000).all()).results;
+    for (const a of apptRows) {
+      if (st.since && Number(a.created_at) < st.since) continue;
+      // Odmah iza "Booked" tog termina (potvrda može čekati par sekundi, pa se ne ravna po trenutku zakazivanja).
+      const bAt = Math.max(Number(a.created_at), ...extra.filter((x) => x.ev === 'appt_booked' && x.at).map((x) => x.at));
+      for (const k of apptSkips(a)) if (!st.disabled[k.ev]) extra.push({ ev: k.ev, name: STEP_INFO[k.ev]?.name || k.ev, state: 'skip', at: null, sort: bAt + (k.sort - Number(a.created_at)), note: k.note });
+    }
+  }
+  extra.sort((a, b) => (a.sort || a.at || 1e15) - (b.sort || b.at || 1e15));
   // Sljedeća poruka ili razlog zašto je nema.
   let reason = '';
   if (!nextJob) {
@@ -3107,7 +3139,7 @@ async function leadFlow(env, client, leadId, now = Date.now()) {
       : 'All steps are done.';
   }
   const messages = evRows.map((r) => historyItem(r, now, { quoReady: !!quo, optSet: new Set(), rows: evRows })).map((h) => ({
-    id: h.id, ev: h.ev, step: h.step, at: h.at, status: h.status, channel: h.channel, show: h.show, timeline: h.timeline, reason: h.reason || h.error || '', body: String(h.body || '').slice(0, 320), target: h.target,
+    id: h.id, ev: h.ev, step: h.step, at: h.at, status: h.status, channel: h.channel, show: h.show, timeline: h.timeline, reason: h.reason || h.error || '', body: String(h.body || '').slice(0, 320), target: h.target, delivery: h.delivery,
   }));
   return { id: leadId, status, now, tz: storeTz, counts: deliveryCounts(evRows), steps, extra: extra.slice(0, 10), messages, next: nextJob ? nextView(nextJob, row, ch, now) : null, reason, on: !!st.on, stop };
 }
@@ -3154,7 +3186,7 @@ async function workflowsView(env, client, origin, at = 0) {
       if (!quoReady) { state = 'not_connected'; hint = 'Connect Quo and pick your number in the channel card.'; }
       else if (last?.status === 'failed' && last.at > now - 7 * 864e5) { state = 'error'; hint = last.error || 'The last text did not go out.'; }
       else if (last?.status === 'sent' && !q.lastError) { state = 'live'; hint = 'Texts for this step are going out through Quo.'; }
-      else { state = 'waiting'; hint = q.lastError ? `Quo reported a problem: ${q.lastError.msg || ''}` : 'Ready. This step turns Live after its first text goes out through Quo.'; }
+      else { state = 'waiting'; hint = q.lastError ? `Quo reported a problem: ${q.lastError.msg || ''}` : `Ready, not used yet. ${FIRST_USE[ev] || 'It turns Live the first time it sends a text to a customer.'}`; }
     } else if (!ghlOn) {
       state = 'not_connected'; hint = 'Connect GoHighLevel in Forms, then GoHighLevel.';
     } else if (last?.status === 'failed' && last.at > now - 7 * 864e5) { state = 'error'; hint = last.error || 'The last send failed.'; }

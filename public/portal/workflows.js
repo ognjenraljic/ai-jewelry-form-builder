@@ -77,19 +77,13 @@ const put = (body) => C.api('/api/portal/workflows', { method: 'PUT', body: JSON
 const post = (path, body) => C.api(`/api/portal/quo/${path}`, { method: 'POST', body: JSON.stringify(body || {}), json: true });
 
 // ---------- Pomoćne ----------
-const fmt = (t) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-// Vrijeme radnje uz lokalno vrijeme pregledača (29.11.2026: "vremena su čudna, sve u 6 pm"). Poruke ponude i recenzije
-// čekaju dnevni prozor kupca (10-19 h, zadnji podsjetnici 9-21 h), pa krenu zajedno kad kod kupca bude 10 h.
-const browserTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ''; } })();
-function storeTime(t, d) {
-  const tz = d?.meta?.tz;
-  if (!tz || tz === browserTz) return '';
-  let txt = '';
-  try { txt = new Date(t).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }); } catch { return ''; }
-  const city = String(tz).split('/').pop().replace(/_/g, ' ');
-  return `<small class="wf-tz" title="Store time (${C.esc(tz)})">${C.esc(txt)} ${C.esc(city)}</small>`;
-}
-const fmtDay = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+// Sva vremena u vremenu radnje (29.11.2026: "da to bude njihov local time"), i kad se portal otvori iz druge zone.
+// Poruke ponude i recenzije čekaju dnevni prozor kupca (10-19 h, zadnji podsjetnici 9-21 h), pa više njih može krenuti u istom minutu.
+const tzo = () => { const tz = W.data?.meta?.tz; return tz ? { timeZone: tz } : {}; };
+const loc = (t, o) => { try { return new Date(t).toLocaleString('en-US', { ...tzo(), ...o }); } catch { return new Date(t).toLocaleString('en-US', o); } };
+const fmt = (t) => loc(t, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtDay = (t) => loc(t, { month: 'short', day: 'numeric', year: 'numeric' });
+const tzCity = () => String(W.data?.meta?.tz || '').split('/').pop().replace(/_/g, ' ');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const stepsOf = (d) => d.flows.flatMap((f) => f.lanes.flatMap((l) => l.steps));
 const findStep = (d, ev) => stepsOf(d).find((s) => s.ev === ev);
@@ -130,7 +124,9 @@ const badges = (s) => `<span class="wf-chs">${chans(s).map(([k, ic, t]) => `<i c
 const GHL_FIELD = { first_name: '{{contact.first_name}}', piece: '{{contact.jl_piece}}', page_url: '{{contact.jl_page_url}}', price: '{{contact.jl_price}}', offer_expires: '{{contact.jl_offer_expires}}', appt_type: '{{contact.jl_appt_type}}', appt_time: '{{contact.jl_appt_time}}', appt_location: '{{contact.jl_appt_location}}', meet_link: '{{contact.jl_meet_link}}', reschedule_url: '{{contact.jl_reschedule_url}}', order_no: '{{contact.jl_order_no}}' };
 const forGhl = (t, d) => String(t || '').replace(/\{([a-z_]+)\}/g, (m, k) => GHL_FIELD[k] || (k === 'store' ? d.meta.store : k === 'sender' ? d.automation.sender || d.meta.store : k === 'review_link' ? d.automation.reviewLink || '[your Google review link]' : m));
 // Ugašen korak (npr. Automations off) i dalje pokazuje stanje GHL workflowa, da se postavka provjeri prije paljenja.
-const stLabel = (s) => (s.state === 'off' && s.channel !== 'quo' && s.workflow ? `Off · ${s.workflow === 'published' ? 'published in GHL' : 'draft in GHL'}` : STATE_LABEL[s.state]);
+// "Waiting" na Quo koraku znači spreman, a još nijedan kupac nije stigao do njega (29.11.2026).
+const stLabel = (s) => (s.state === 'off' && s.channel !== 'quo' && s.workflow ? `Off · ${s.workflow === 'published' ? 'published in GHL' : 'draft in GHL'}`
+  : s.state === 'waiting' && s.channel !== 'ghl' ? 'Ready · not used yet' : STATE_LABEL[s.state]);
 const stCls = (s) => (s.state === 'off' && s.workflow === 'published' && s.channel !== 'quo' ? ' is-pub' : '');
 const chanLabel = (s) => (s.channel === 'quo' ? 'SMS · Quo' : s.channel === 'internal' ? 'Internal' : 'GHL workflow');
 
@@ -170,7 +166,7 @@ function head(d) {
 // Samo ono što smo vidjeli da radi je zeleno; ostalo je pošteno "Check in GoHighLevel" sa uputom.
 const CONN_PILL = { ok: 'Working', warn: 'Set up', bad: 'Needs attention', off: 'Not connected', manual: 'Check in GoHighLevel' };
 const CONN_ICON = { ghl: '<i class="wf-mono">HL</i>', quo: '<i class="wf-mono">Q</i>', phone: ICON.phone, calendar: ICON.cal, meet: ICON.video, gmail: ICON.mail2, a2p: ICON.shield, delivery: ICON.shield };
-const fmtShort = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const fmtShort = (t) => loc(t, { month: 'short', day: 'numeric' });
 // +13035550100 -> +1 303 555 0100 (ostale vrijednosti ostaju kakve jesu).
 const fmtPhone = (v) => (/^\+1\d{10}$/.test(String(v || '')) ? String(v).replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '+1 $1 $2 $3') : v);
 function connectionsCard(d) {
@@ -239,7 +235,7 @@ function channelCard(d) {
 }
 
 function node(s) {
-  return `<button type="button" class="wf-node is-${s.state} ${W.sel === s.ev ? 'is-sel' : ''}" data-wf="node" data-ev="${C.esc(s.ev)}" aria-label="${C.esc(`${s.name}: ${STATE_LABEL[s.state]}`)}">
+  return `<button type="button" class="wf-node is-${s.state} ${W.sel === s.ev ? 'is-sel' : ''}" data-wf="node" data-ev="${C.esc(s.ev)}" aria-label="${C.esc(`${s.name}: ${stLabel(s)}`)}">
     <span class="wf-ic">${s.hasText && s.channel !== 'internal' ? ICON.sms : ICON.bell}</span>
     <span class="wf-nt"><b>${C.esc(s.name)}</b><small>${C.esc(s.when)}</small>${badges(s)}<span class="wf-meta"><span class="wf-st${stCls(s)}">${C.esc(stLabel(s))}</span>${s.sent30 ? `<span class="wf-n">${s.sent30} sent</span>` : ''}</span></span>
   </button>`;
@@ -378,9 +374,10 @@ function linkTipShow(el) {
 let tipEl = null;
 function tipHtml(s, d) {
   const v = vars(d);
-  const st = s.state === 'off' && s.channel !== 'quo' && s.workflow ? stLabel(s) : STATE_LABEL[s.state];
+  const st = stLabel(s);
   return `<div class="wf-tip-top"><b>${C.esc(s.name)}</b><span class="wf-tip-st is-${C.esc(s.state)}${stCls(s)}">${C.esc(st)}</span></div>
     <p class="wf-tip-when">${C.esc(s.desc)}</p>
+    ${s.state === 'waiting' && s.hint ? `<p class="wf-tip-why">${C.esc(s.hint)}</p>` : ''}
     <p class="wf-tip-win">${C.esc(s.window)}${s.hasText ? ` · ${s.needsMkt ? 'needs marketing text consent' : 'needs text consent'}` : ''}</p>
     ${badges(s)}
     ${s.hasText ? `<div class="wf-tip-sec"><small>Text</small><p class="wf-bub">${C.esc(render(s.template, v))}</p></div>` : ''}
@@ -441,7 +438,7 @@ function panel(d) {
   <aside class="wf-panel" role="dialog" aria-label="${C.esc(s.name)}" aria-modal="true">
     <header><div><small>${C.esc(chanLabel(s))}</small><h3>${C.esc(s.name)}</h3></div><button type="button" class="wf-x" data-wf="close" aria-label="Close">${ICON.close}</button></header>
     <div class="wf-pbody">
-      <div class="wf-pstate is-${s.state}"><b>${STATE_LABEL[s.state]}</b><span>${C.esc(stateText || '')}</span></div>
+      <div class="wf-pstate is-${s.state}"><b>${C.esc(stLabel(s))}</b><span>${C.esc(stateText || '')}</span></div>
       <dl class="wf-dl"><dt>When it is sent</dt><dd>${C.esc(s.desc)}<small class="wf-win">${C.esc(s.window)}</small></dd><dt>Channels</dt><dd>${badges(s)}</dd><dt>Consent</dt><dd>${C.esc(consent)}</dd></dl>
       <label class="wf-step-on"><span><b>This step is on</b><small>Turn it off to stop this message for everyone.</small></span>${sw(!s.disabled, `data-wf="step" data-ev="${C.esc(s.ev)}"`, `Turn ${s.name} on or off`)}</label>
       ${s.ev === 'quote_ready' ? `<div class="wf-qmode"><b>How it is sent</b><div class="wf-seg" role="group" aria-label="How the quote is sent">${[['approve', 'Send after I approve'], ['auto', 'Send automatically']].map(([k, t]) => `<button type="button" class="wf-chip ${s.quoteMode === k ? 'on' : ''}" data-wf="qmode" data-v="${k}" aria-pressed="${s.quoteMode === k}" ${dis()}>${t}</button>`).join('')}</div>
@@ -514,8 +511,15 @@ function attentionCard(d) {
 // Natpis kaže šta se zna: "Ran in GHL" znači samo da je workflow krenuo; stvarna isporuka ("Delivered", "Text failed") stiže iz GHL razgovora i Quo-a.
 const statusKey = (h) => h.show?.key || (h.status === 'sent' ? (h.ackedAt ? (h.channel === 'quo' ? 'delivered' : 'ran') : 'sent') : h.status);
 const statusText = (h) => h.show?.text || ({ delivered: 'Delivered', ran: 'Ran in GHL', sent: h.channel === 'quo' ? 'Sent' : 'Sent to GHL', failed: 'Failed', skipped: 'Skipped', holdout: 'Control group', sending: 'Sending' }[statusKey(h)] || h.status);
-const fmtTime = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const fmtTime = (t) => loc(t, { hour: 'numeric', minute: '2-digit' });
 const timeline = (h) => (h.timeline?.length ? `<ol class="wf-tl" aria-label="What happened">${h.timeline.map((x) => `<li class="is-${C.esc(x.s)}"><i aria-hidden="true"></i><span>${C.esc(x.label)}</span>${x.at ? `<time>${C.esc(fmtTime(x.at))}</time>` : ''}</li>`).join('')}</ol>` : '');
+// Kanal po onome što je stvarno otišlo: Quo je SMS; GHL red pokazuje Email i/ili SMS kad ih GHL razgovor potvrdi.
+const histChan = (h) => {
+  if (h.channel === 'quo') return 'SMS · Quo';
+  const d = h.delivery || {};
+  const k = [d.email && 'Email', d.sms && 'SMS'].filter(Boolean);
+  return k.length ? `${k.join(' + ')} · GHL` : 'GHL workflow';
+};
 function historyCard(d) {
   const GROUPS = [['all', 'All'], ['offer', 'Quote'], ['appts', 'Appointments'], ['reviews', 'Reviews']];
   const STAT = [['all', 'Any status'], ['sent', 'Sent'], ['failed', 'Failed'], ['skipped', 'Skipped'], ['holdout', 'Control group']];
@@ -529,15 +533,15 @@ function historyCard(d) {
         + (h.canRetry && !ro() ? `<p><button type="button" class="btn small" data-wf="retry" data-id="${C.esc(h.id)}" ${W.busy ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button></p>` : '')
         + (h.canResend && !ro() ? `<p>${resendBtn(h.id, false)}</p>` : '') : '');
     return `<tr class="wf-r ${open ? 'is-open' : ''} ${extra ? 'has-x' : ''}" data-wf="row" data-id="${C.esc(h.id)}" tabindex="0">
-      <td data-l="When">${C.esc(fmt(h.at))}${storeTime(h.at, d)}</td>
+      <td data-l="When">${C.esc(fmt(h.at))}</td>
       <td data-l="Customer">${h.email ? `<button type="button" class="wf-who" data-see-lead="${C.esc(h.email)}">${C.esc(h.name || 'Customer')}</button>` : '<span class="faint">Test</span>'}${h.ref ? `<small>${C.esc(h.ref)}</small>` : ''}</td>
       <td data-l="Step">${C.esc(h.step)}</td>
-      <td data-l="Channel">${h.channel === 'quo' ? 'Quo SMS' : 'GHL tag'}</td>
+      <td data-l="Channel">${histChan(h)}</td>
       <td data-l="To">${C.esc(h.target || (h.channel === 'ghl' ? 'GHL contact' : ''))}</td>
       <td data-l="Status"><span class="wf-s is-${C.esc(statusKey(h))}">${C.esc(statusText(h))}</span></td>
     </tr>${extra ? `<tr class="wf-x-row ${open ? 'is-open' : ''}" data-wf="row" data-id="${C.esc(h.id)}"><td colspan="6">${extra}</td></tr>` : ''}`;
   }).join('');
-  return `<div class="wf-card wf-hist"><div class="wf-hist-top"><div><h3>History</h3><p class="wf-hist-note">Quote and review messages wait for the customer\'s daytime (10 am to 7 pm their time), so several can go out in the same minute.</p></div><div class="wf-chips-row">${chips(GROUPS, W.group, 'fg')}</div><div class="wf-chips-row">${chips(STAT, W.status, 'fs')}</div></div>
+  return `<div class="wf-card wf-hist"><div class="wf-hist-top"><div><h3>History</h3><p class="wf-hist-note">${tzCity() ? `Times in ${C.esc(tzCity())} time. ` : ''}Quote and review messages wait for the customer\'s daytime (10 am to 7 pm their time), so several can go out in the same minute.</p></div><div class="wf-chips-row">${chips(GROUPS, W.group, 'fg')}</div><div class="wf-chips-row">${chips(STAT, W.status, 'fs')}</div></div>
     ${rows.length ? `<div class="wf-dt-wrap"><table class="wf-dt"><thead><tr><th>When</th><th>Customer</th><th>Step</th><th>Channel</th><th>To</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>${rows.length > W.shown ? `<div class="wf-more-row"><button type="button" class="btn small" data-wf="more">Show more (${rows.length - W.shown})</button></div>` : ''}`
       : '<p class="wf-empty">Nothing sent yet. Steps start sending once automations are on and a channel is connected.</p>'}
   </div>`;

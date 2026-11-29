@@ -952,5 +952,34 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   ok(!JSON.stringify(va.body).match(/pit-local|quo-test-key/), 'flow ne sadrži tokene');
 }
 
+// ---------- 12. Vrijeme radnje, "Ready · not used yet", preskočeni podsjetnici, kanal po isporuci (29.11.2026) ----------
+{
+  const Z = await mkClient('QA Skip', { gate: true });
+  await fetch(`${BASE}/api/portal/ghl`, { method: 'PUT', headers: Z.C, body: JSON.stringify({ token: 'pit-local-test-token-1234567890', locationId: 'LOC1234567890ab', enabled: true, hook: 'create' }) }).then(j);
+  await Z.put({ on: true, holdout: 0 });
+  const me = (await fetch(`${BASE}/api/portal/me`, { headers: Z.C }).then(j)).body;
+  ok(me.tz === 'America/Denver', `portal /me nosi vremensku zonu radnje (${me.tz})`);
+  const L = await mkLead(Z, { name: 'Sel Soon', phone: '303 555 0601' });
+  const slots = (await fetch(`${BASE}/api/page/${L.key}/slots?kind=visit`).then(j)).body.days.flatMap((d) => d.slots);
+  const start = slots[0];
+  const bz = await fetch(`${BASE}/api/page/${L.key}/book`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'visit', start }) }).then(j);
+  ok(bz.status === 200, `termin zakazan (${bz.status} ${bz.body.error || ''})`);
+  const fz = (await fetch(`${BASE}/api/portal/leads/${L.id}/flow`, { headers: Z.C }).then(j)).body;
+  const lead = start - Date.now();
+  const sk = (ev) => (fz.extra || []).find((x) => x.ev === ev && x.state === 'skip');
+  const want3d = lead < 84 * HR; const want24 = lead < 26 * HR;
+  ok(!!sk('visit_3d') === want3d && (!want3d || sk('visit_3d').note === 'Booked less than 3 days ahead'), `−3 days: preskočen sa razlogom kad je termin bliže od 3,5 dana (${Math.round(lead / HR)} h, ${sk('visit_3d')?.note || 'nije preskočen'})`);
+  ok(!!sk('visit_24h') === want24, `−24 h: preskočen samo kad je termin bliže od 26 h (${sk('visit_24h')?.note || 'nije preskočen'})`);
+  const iB = fz.extra.findIndex((x) => x.ev === 'appt_booked'); const iS = fz.extra.findIndex((x) => x.state === 'skip');
+  ok(!want3d || (iB >= 0 && iS > iB), `preskočeni koraci stoje odmah poslije Booked (${fz.extra.map((x) => x.ev + ':' + x.state).join(' ')})`);
+  ok(fz.messages.every((m) => 'delivery' in m), 'poruke na kartici nose isporuku (kanal Email/SMS)');
+  await Z.put({ on: false });
+  const fz2 = (await fetch(`${BASE}/api/portal/leads/${L.id}/flow`, { headers: Z.C }).then(j)).body;
+  ok(!(fz2.extra || []).some((x) => x.state === 'skip' && /^Booked less/.test(x.note || '')), 'Automations off: bez preskočenih podsjetnika');
+  const vq = (await Z.wf()).body;
+  const w = stepsOf(vq).filter((s) => s.state === 'waiting' && s.channel === 'quo');
+  ok(w.every((s) => /^Ready, not used yet\./.test(s.hint)), 'Quo korak bez slanja: hint "Ready, not used yet" sa objašnjenjem');
+}
+
 console.log(`\n${passes} OK, ${fails} FAIL`);
 process.exit(fails ? 1 : 0);
