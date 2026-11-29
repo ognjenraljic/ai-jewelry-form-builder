@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { localHour, DEFAULT_TEMPLATES, EVENTS, STEP_CONTENT, renderTemplate, autoSettings, offerEvents } from '../src/automations.js';
 import { toE164, maskPhone, quoSignature, verifyQuoSignature } from '../src/quo.js';
-import { carrierReason, normStatus, pickDelivery, messagesOf, mergeDelivery, fixFor, shortWhy, quoErrorCode } from '../src/delivery.js';
+import { carrierReason, normStatus, pickDelivery, messagesOf, mergeDelivery, fixFor, shortWhy, quoErrorCode, isNoNumberError, ghlBadReason, noNumberShort } from '../src/delivery.js';
 import { offerTimeline } from '../src/offer.js';
 import { SUGGESTED_PRICING } from '../public/pricing.js';
 
@@ -741,6 +741,108 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   ok((await wfAt(Z, 0, VAz)).attention.length >= 1, 'view-as: Needs attention se vidi (samo čitanje)');
   const dz = await hd(Z, 'dismiss', { id: hz.id });
   ok(dz.status === 200 && !dz.body.attention.some((x) => x.id === hz.id), 'Dismiss: Quo stavka nestaje');
+    // ---------- 11. Send text via Quo, jasnije poruke kad GHL nema broj, Dismiss all (29.11.2026) ----------
+  const NO_NUM = 'No numbers available in the account. Buy a number to send SMS.';
+  ok(isNoNumberError(NO_NUM) && isNoNumberError('BUY A NUMBER first') && !isNoNumberError('No registered phone number') && !isNoNumberError(null), 'GHL "nema broja": prepoznavanje tolerantno na velika slova, druge greške ne');
+  { const dl = { sms: { status: 'failed', error: NO_NUM }, email: { status: 'delivered' } };
+    ok(/has no phone number for texts\. The email was delivered\.$/.test(ghlBadReason(dl)) && /did not arrive either: Mailbox full\./.test(ghlBadReason({ sms: dl.sms, email: { status: 'bounced', error: 'Mailbox full' } })) && /could not check the email/.test(ghlBadReason({ sms: dl.sms })) && !/Email:/.test(ghlBadReason({ sms: dl.sms, email: { status: 'bounced', error: 'x' } })) && !/\.\.$/.test(noNumberShort(dl)), 'ghlBadReason: GHL bez broja + stanje mejla (delivered / bounced / nepoznato)'); }
+
+  // GHL bez Quo-a: stari "How to fix", dugme se ne nudi
+  const K6 = await mkLead(K, { name: 'Gus NoQuo', phone: '303 555 0451' });
+  await waitPicked(K, K6.id);
+  await sendQ(K, K6.id);
+  const cK6 = await contactOf(K6.email);
+  const h6 = histFor(await wfAt(K), 'quote_ready').find((h) => h.name === 'Gus NoQuo');
+  await addMsg(cK6.id, 'TYPE_SMS', 'failed', { dateAdded: h6.at + 8000, error: NO_NUM });
+  await addMsg(cK6.id, 'TYPE_EMAIL', 'delivered', { dateAdded: h6.at + 15000 });
+  await swAt(h6.at + 5 * 60_000);
+  const vk6 = await wfAt(K, h6.at + 5 * 60_000);
+  const a6 = vk6.attention.find((x) => x.id === h6.id);
+  ok(/has no phone number for texts/.test(a6?.reason) && /The email was delivered\./.test(a6.reason) && /switch texts to Quo/.test(a6.fix) && !/Send text via Quo/.test(a6.fix) && a6.canResend === false, `GHL bez broja, Quo nije spreman: razlog + stari "How to fix", bez dugmeta (${a6?.reason} | ${a6?.fix})`);
+  ok(/has no phone number for texts/.test(rowOf(vk6, h6.id).timeline.map((x) => x.label).join('|')) && rowOf(vk6, h6.id).canResend === false, 'GHL bez broja: isti tekst u vremenskoj liniji reda');
+  const nm6 = (await notifs(K)).items.filter((x) => x.type === 'msg_failed' && x.name === 'Gus NoQuo');
+  ok(nm6.length === 1 && /has no phone number for texts\. The email was delivered/.test(nm6[0].meta.why), `obavještenje nosi novi tekst (${nm6[0]?.meta?.why})`);
+  r = await hd(K, 'quo-resend', { id: h6.id });
+  ok(r.status === 400 && /Connect Quo/.test(r.body.error), `quo-resend bez spremnog Quo-a: 400 (${r.status} ${r.body.error})`);
+
+  // GHL + Quo spreman (tekstovi još idu preko GHL-a): Send text via Quo
+  const R = await mkClient('QA Resend', { gate: true });
+  await connectGhl(R);
+  await R.post('connect', { key: `quo-test-key-r${tag}` });
+  await R.post('number', { id: 'PNmain00001' });
+  await R.put({ on: true, holdout: 0 });
+  const vR0 = (await R.wf()).body;
+  const whR = Object.values((await quo()).webhooks).find((w) => w.url.endsWith(new URL(vR0.quo.webhookUrl).pathname));
+  const sendFail = async (name, phone, { sms = true, mkt = true, email = 'delivered', smsErr = NO_NUM } = {}) => {
+    const lead = await mkLead(R, { name, phone, sms, mkt });
+    await waitPicked(R, lead.id);
+    await sendQ(R, lead.id);
+    const c = await contactOf(lead.email);
+    const h = histFor(await wfAt(R), 'quote_ready').find((x) => x.name === name);
+    await addMsg(c.id, 'TYPE_SMS', 'failed', { dateAdded: h.at + 8000, error: smsErr });
+    if (email) await addMsg(c.id, 'TYPE_EMAIL', email, { dateAdded: h.at + 15000, ...(email === 'bounced' ? { meta: { email: { bounceReason: 'Mailbox full' } } } : {}) });
+    await swAt(h.at + 5 * 60_000);
+    return { lead, c, h, at: h.at + 5 * 60_000 };
+  };
+  const R1 = await sendFail('Rita Resend', '303 555 0441');
+  let vR = await wfAt(R, R1.at);
+  const aR = vR.attention.find((x) => x.id === R1.h.id);
+  ok(/has no phone number for texts/.test(aR?.reason) && /The email was delivered\./.test(aR.reason) && aR.fix === 'Texts now go through Quo. Send this one with Send text via Quo, or text the customer from the Quo app.' && aR.canResend === true && aR.canRetry === false, `Quo spreman: stavka sa novim razlogom, novim "How to fix" i canResend (${aR?.fix})`);
+  ok(rowOf(vR, R1.h.id).canResend === true && rowOf(vR, R1.h.id).resentVia === null, 'istorija: red nosi canResend');
+  const leadR1 = await leadRowOf(R, R1.lead.id);
+  const pv = await hd(R, 'quo-resend', { id: R1.h.id, preview: true });
+  ok(pv.status === 200 && pv.body.to === '+1 ••• ••• 0441' && pv.body.text.includes(leadR1.quotes.picked.msg) && /Reply STOP to opt out\.$/.test(pv.body.text), `preview: tekst sa sačuvanom ponudom i STOP, maskiran broj (${pv.body.to})`);
+  ok((await wfAt(R, R1.at)).attention.some((x) => x.id === R1.h.id), 'preview ne šalje ništa');
+  const nQ = (await quo()).messages.length;
+  const tagsBefore = (await ghl()).tagLog.length;
+  const rs = await hd(R, 'quo-resend', { id: R1.h.id });
+  const qm = (await quo()).messages;
+  ok(rs.status === 200 && qm.length === nQ + 1 && qm.at(-1).to[0] === '+13035550441' && qm.at(-1).content === pv.body.text, `quo-resend: jedna poruka na pravi broj sa tekstom iz previewa (${rs.status} ${rs.body.error || ''})`);
+  ok((await ghl()).tagLog.length === tagsBefore, 'quo-resend: GHL ne dobija nov tag');
+  const hq = rs.body.history.find((x) => x.id === `quo:${R1.h.id}`);
+  ok(hq?.channel === 'quo' && hq.ev === 'quote_ready' && hq.status === 'sent' && hq.body === pv.body.text && hq.target === '+1 ••• ••• 0441' && hq.name === 'Rita Resend', 'istorija: nov Quo red sa tekstom i maskiranim brojem');
+  ok(!rs.body.attention.some((x) => x.id === R1.h.id) && rowOf(rs.body, R1.h.id).resentVia?.id === `quo:${R1.h.id}` && rowOf(rs.body, R1.h.id).canResend === false && /Text sent again through Quo/.test(rowOf(rs.body, R1.h.id).timeline.map((x) => x.label).join('|')) && !rs.body.automation.dismissed.includes(R1.h.id), 'original nestaje iz Needs attention bez Dismiss-a, red pamti resentVia');
+  const r2x = await hd(R, 'quo-resend', { id: R1.h.id });
+  ok(r2x.status === 409 && /Already sent through Quo/.test(r2x.body.error) && (await quo()).messages.length === nQ + 1, `drugi klik: 409 i nema nove poruke (${r2x.status})`);
+  // isporuka novog reda stiže kroz Quo webhook
+  const emitR = (event, opts = {}) => fetch(`${QUO}/_emit`, { method: 'POST', body: JSON.stringify({ url: `${BASE}${new URL(vR0.quo.webhookUrl).pathname}`, webhookId: whR.id, event, ...opts }) }).then(j).then((x) => x.body);
+  await emitR({ id: 'EVr1', type: 'message.delivered', data: { resource: { id: qm.at(-1).id, direction: 'outgoing', status: 'delivered' }, context: { phoneNumberId: 'PNmain00001' } } });
+  ok(rowOf(await wfAt(R, R1.at), `quo:${R1.h.id}`)?.show.key === 'delivered', 'novi Quo red: isporuka stiže kroz Quo webhook');
+  // mejl bounced, razlog u stavci; bez podataka o mejlu
+  const R2 = await sendFail('Bo Bounce', '303 555 0442', { email: 'bounced' });
+  const a2 = (await wfAt(R, R2.at)).attention.find((x) => x.id === R2.h.id);
+  ok(/did not arrive either: Mailbox full\./.test(a2?.reason) && a2.canResend, `mejl bounced: "The email did not arrive either" (${a2?.reason})`);
+  const R3 = await sendFail('Nia NoEmail', '303 555 0443', { email: null });
+  ok(/We could not check the email\./.test((await wfAt(R, R3.at)).attention.find((x) => x.id === R3.h.id)?.reason || ''), 'bez podataka o mejlu: "We could not check the email."');
+  // druga GHL greška (nije "nema broja"): stari razlog, dugme ipak ide (Quo spreman)
+  const R3b = await sendFail('Oz Other', '303 555 0446', { smsErr: 'No registered phone number' });
+  const a3b = (await wfAt(R, R3b.at)).attention.find((x) => x.id === R3b.h.id);
+  ok(a3b?.reason === 'Text: No registered phone number' && a3b.canResend, 'druga GHL greška: stari razlog, dugme nudi Quo');
+  // bez pristanka, odjava
+  const R4 = await sendFail('Cal NoConsent', '303 555 0444', { sms: false, mkt: false });
+  const a4 = (await wfAt(R, R4.at)).attention.find((x) => x.id === R4.h.id);
+  r = await hd(R, 'quo-resend', { id: R4.h.id });
+  ok(a4 && a4.canResend === false && r.status === 400 && /did not agree to texts/.test(r.body.error), `bez pristanka: nema dugmeta, 400 (${r.status} ${r.body.error})`);
+  const R5 = await sendFail('Opal OptOut', '303 555 0445');
+  await emitR({ id: 'EVr5', type: 'message.received', data: { resource: { id: 'ACr5', direction: 'incoming', text: 'STOP', status: 'received' }, context: { phoneNumberId: 'PNmain00001', senderIdentifier: '+13035550445', recipientIdentifiers: ['+13035550100'] } } });
+  const a5r = (await wfAt(R, R5.at)).attention.find((x) => x.id === R5.h.id);
+  const nQ5 = (await quo()).messages.length;
+  r = await hd(R, 'quo-resend', { id: R5.h.id });
+  ok(a5r && a5r.canResend === false && r.status === 400 && /opted out/.test(r.body.error) && (await quo()).messages.length === nQ5, `odjavljen broj: nema dugmeta, 400, ništa poslato (${r.status} ${r.body.error})`);
+  ok((await hd(R, 'quo-resend', { id: 'nope' })).status === 404 && (await hd(R, 'quo-resend', {})).status === 404, 'quo-resend: nepoznat red 404');
+  // red koji nije GHL SMS neisporuka (poslan i isporučen / Quo red)
+  ok((await hd(R, 'quo-resend', { id: `quo:${R1.h.id}` })).status === 400, 'quo-resend: Quo red se ne šalje ponovo');
+  // view-as 403
+  const VAr = { 'x-portal-token': (await fetch(`${BASE}/api/admin/clients/${R.client.id}/view-as`, { method: 'POST', headers: H }).then(j)).body.token, 'content-type': 'application/json' };
+  ok((await hd(R, 'quo-resend', { id: R2.h.id }, VAr)).status === 403 && (await hd(R, 'dismiss', { ids: [R2.h.id] }, VAr)).status === 403, 'view-as: quo-resend i Dismiss all 403');
+  // Dismiss all sa listom
+  const before = (await wfAt(R, R3.at)).attention.filter((x) => x.kind === 'ghl_bad');
+  const ids = before.map((x) => x.id);
+  const da = await hd(R, 'dismiss', { ids });
+  ok(before.length >= 3 && da.status === 200 && ids.every((i) => !da.body.attention.some((x) => x.id === i) && da.body.automation.dismissed.includes(i)), `Dismiss all: cijela lista (${ids.length}) odbačena odjednom`);
+  ok((await hd(R, 'dismiss', { ids: [] })).status === 400 && (await hd(R, 'dismiss', { ids: ['a b', ''] })).status === 400, 'Dismiss all: prazna ili loša lista 400');
+  const many = Array.from({ length: 120 }, (_, i) => `dummy-${i}`);
+  ok((await hd(R, 'dismiss', { ids: many })).body.automation.dismissed.filter((x) => x.startsWith('dummy-')).length === 100, 'Dismiss all: najviše 100 id-jeva po zahtjevu');
   ok(!JSON.stringify(vk).match(/pit-local|quo-test-key/) && !JSON.stringify(await wfAt(Z)).match(/pit-local|quo-test-key/), 'odgovor ne sadrži tokene ni ključeve');
 }
 

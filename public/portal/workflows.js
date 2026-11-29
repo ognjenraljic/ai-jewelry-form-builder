@@ -466,6 +466,7 @@ function panel(d) {
 }
 
 // ---------- Needs attention ----------
+const resendBtn = (id, primary) => `<button type="button" class="btn small${primary ? ' primary' : ''}" data-wf="quo-resend" data-id="${C.esc(id)}" ${W.busy || ro() ? 'disabled' : ''}>${W.busy === 'resend' ? 'Sending…' : 'Send text via Quo'}</button>`;
 const ATTN_GROUP = { failed: 'Message not sent', noack: 'GoHighLevel did not confirm the workflow', ghl_bad: 'GoHighLevel could not deliver', quo: 'Quo connection', scope: 'Missing GoHighLevel scopes' };
 function attentionCard(d) {
   const items = d.attention || [];
@@ -473,7 +474,8 @@ function attentionCard(d) {
   const shown = W.attnAll ? items : items.slice(0, 10);
   let last = '';
   const lis = shown.map((it) => {
-    const head = it.kind !== last ? `<li class="wf-ag" aria-hidden="true">${C.esc(ATTN_GROUP[it.kind] || it.kind)}</li>` : '';
+    const n = items.filter((x) => x.kind === it.kind).length;
+    const head = it.kind !== last ? `<li class="wf-ag"><span>${C.esc(ATTN_GROUP[it.kind] || it.kind)}</span><button type="button" class="btn small" data-wf="dismiss-all" data-kind="${C.esc(it.kind)}" ${W.busy || ro() ? 'disabled' : ''} aria-label="Dismiss all ${n} in ${C.esc(ATTN_GROUP[it.kind] || it.kind)}">Dismiss all</button></li>` : '';
     last = it.kind;
     const who = [it.name, it.step, it.channel === 'quo' ? 'Quo text' : 'GoHighLevel'].filter(Boolean).join(' · ');
     return `${head}<li class="wf-ai is-${C.esc(it.kind)}">
@@ -486,6 +488,7 @@ function attentionCard(d) {
       <div class="wf-ai-act">
         ${it.email ? `<button type="button" class="btn small" data-see-lead="${C.esc(it.email)}">Open lead</button>` : ''}
         ${it.canRetry ? `<button type="button" class="btn small primary" data-wf="retry" data-id="${C.esc(it.id)}" ${W.busy || ro() ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button>` : ''}
+        ${it.canResend ? resendBtn(it.id, true) : ''}
         <button type="button" class="btn small" data-wf="dismiss" data-id="${C.esc(it.id)}" ${W.busy || ro() ? 'disabled' : ''} aria-label="Dismiss: ${C.esc(it.title)}">Dismiss</button>
       </div></li>`;
   }).join('');
@@ -512,7 +515,8 @@ function historyCard(d) {
     const why = h.reason || h.error || (h.status === 'holdout' ? 'Held back on purpose so you can measure what the messages add.' : '');
     const extra = (h.body ? `<p class="${open ? '' : 'is-clamp'}">${C.esc(h.body)}</p>` : !open && h.reason ? `<p class="is-clamp">${C.esc(h.reason)}</p>` : '')
       + (open ? timeline(h) + (why ? `<p class="wf-why">${C.esc(why)}</p>` : '') + (h.fix ? `<p class="wf-fix"><b>How to fix</b> ${C.esc(h.fix)}</p>` : '')
-        + (h.canRetry && !ro() ? `<p><button type="button" class="btn small" data-wf="retry" data-id="${C.esc(h.id)}" ${W.busy ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button></p>` : '') : '');
+        + (h.canRetry && !ro() ? `<p><button type="button" class="btn small" data-wf="retry" data-id="${C.esc(h.id)}" ${W.busy ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button></p>` : '')
+        + (h.canResend && !ro() ? `<p>${resendBtn(h.id, false)}</p>` : '') : '');
     return `<tr class="wf-r ${open ? 'is-open' : ''} ${extra ? 'has-x' : ''}" data-wf="row" data-id="${C.esc(h.id)}" tabindex="0">
       <td data-l="When">${C.esc(fmt(h.at))}</td>
       <td data-l="Customer">${h.email ? `<button type="button" class="wf-who" data-see-lead="${C.esc(h.email)}">${C.esc(h.name || 'Customer')}</button>` : '<span class="faint">Test</span>'}${h.ref ? `<small>${C.esc(h.ref)}</small>` : ''}</td>
@@ -549,6 +553,23 @@ function onClick(e) {
   if (a === 'chip') { insertChip(t.dataset.v); return; }
   if (ro() || !d) return;
   if (a === 'dismiss') return void act('dismiss', () => C.api('/api/portal/workflows/dismiss', { method: 'POST', body: JSON.stringify({ id: t.dataset.id }), json: true }));
+  if (a === 'dismiss-all') {
+    const ids = (d.attention || []).filter((x) => x.kind === t.dataset.kind).map((x) => x.id).slice(0, 100);
+    if (!ids.length) return;
+    return void (async () => {
+      if (!(await JLUI.confirm(`Dismiss all ${ids.length} in "${ATTN_GROUP[t.dataset.kind] || t.dataset.kind}"? Nothing is sent. They just leave this list.`, { title: 'Dismiss all', ok: `Dismiss ${ids.length}` }))) return;
+      await act('dismiss', () => C.api('/api/portal/workflows/dismiss', { method: 'POST', body: JSON.stringify({ ids }), json: true }));
+    })();
+  }
+  if (a === 'quo-resend') {
+    const id = t.dataset.id;
+    return void (async () => {
+      let pv;
+      try { pv = await C.api('/api/portal/workflows/quo-resend', { method: 'POST', body: JSON.stringify({ id, preview: true }), json: true }); } catch (e) { W.flash = { kind: 'bad', text: e.message || 'Something went wrong.' }; C.rerender(); return; }
+      if (!(await JLUI.confirm(`Send this text through Quo to ${pv.to}?\n\n${pv.text}`, { title: 'Send text via Quo', ok: 'Send text' }))) return;
+      await act('resend', async () => { const r = await C.api('/api/portal/workflows/quo-resend', { method: 'POST', body: JSON.stringify({ id }), json: true }); W.flash = { kind: 'good', text: 'Text sent through Quo. It shows in the history below.' }; return r; });
+    })();
+  }
   if (a === 'retry') return void act('retry', async () => { const r = await C.api('/api/portal/workflows/retry', { method: 'POST', body: JSON.stringify({ id: t.dataset.id }), json: true }); W.flash = { kind: 'good', text: 'Sent again. It shows in the history below.' }; return r; });
   if (a === 'master') return void act('master', () => put({ on: !d.automation.on }));
   if (a === 'chan') {

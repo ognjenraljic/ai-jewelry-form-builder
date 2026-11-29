@@ -22,7 +22,7 @@ import { ghlPublic, sealGhlToken, openGhlToken, validLocationId, validPit, ghlPi
   ghlCalendars, ghlFreeSlots, ghlBookAppointment, ghlCancelAppointment, ghlAddNote, ghlEnsureContact, ghlSetAddress, ghlSendSms, hookPayload,
   ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret } from './ghl.js';
 import { localHour, EVENTS, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
-import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, shortWhy } from './delivery.js';
+import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
 import { QUO_BASE, sealQuoKey, openQuoKey, quoNumbers, quoSend, quoCreateWebhook, quoDeleteWebhook, toE164, isUsNumber, maskPhone, STOP_WORDS, START_WORDS, verifyQuoSignature } from './quo.js';
 import { KINDS, KIND_LABEL, TIMEZONES, bookingSettings, cleanBooking, kindsOn, nativeSlots, ghlSlotsToDays, zonedToUtc, zonedYmd, addDays, whenText, icsFor, cleanFulfillment, fulfillmentText, depositLink } from './booking.js';
 import { offerTimeline, offerSettings, metalMoved } from './offer.js';
@@ -2555,7 +2555,7 @@ async function connectionsView(env, client, d, { ghlConnected, ghlOn, conn, st, 
 const ATTN_MS = 7 * 864e5;
 const GROUP_ORDER = { failed: 0, noack: 1, ghl_bad: 2, quo: 3, scope: 4 };
 // Stanje jednog reda istorije: { kind, key, text, reason, fix } ili null kad je sve uredu / još čeka.
-function rowHealth(r, dl, now) {
+function rowHealth(r, dl, now, quoReady = false) {
   const quo = r.channel === 'quo';
   const bad = badOf(dl);
   if (r.status === 'failed') {
@@ -2563,7 +2563,12 @@ function rowHealth(r, dl, now) {
     return { kind: 'failed', key: 'failed', text: quo && bad.includes('sms') ? 'Text failed' : 'Failed', reason, fix: fixFor(bad.length ? 'carrier' : 'failed', reason) };
   }
   if (r.status !== 'sent') return null;
-  if (bad.length) { const reason = ghlBadReason(dl); return { kind: 'ghl_bad', key: 'failed', text: ghlBadText(dl), reason, fix: fixFor(bad.includes('sms') ? 'ghl_sms' : 'ghl_email', reason) }; }
+  if (bad.length) {
+    const reason = ghlBadReason(dl);
+    // GHL nema broj za SMS: kad je Quo spreman, rješenje je dugme "Send text via Quo"; inače stari tekst (switch to Quo ili kupi broj).
+    const fix = noNumberSms(dl) && quoReady ? FIX_QUO_RESEND : fixFor(bad.includes('sms') ? 'ghl_sms' : 'ghl_email', reason);
+    return { kind: 'ghl_bad', key: 'failed', text: ghlBadText(dl), reason, fix };
+  }
   if (!quo && !r.acked_at && now - r.at > NOACK_MS) return { kind: 'noack', key: 'noack', text: 'No confirmation from GHL', reason: NOACK_REASON, fix: noAckFix(r.tag || '') };
   return null;
 }
@@ -2606,15 +2611,33 @@ function rowTimeline(r, dl, now, by) {
     const x = dl?.[k];
     if (!x) continue;
     const bad = ['failed', 'undelivered', 'bounced'].includes(x.status);
-    const label = `${name} ${w[x.status] || 'status unknown'}${bad && x.error ? `: ${x.error.replace(/^(Text|Email): /, '').replace(/\.$/, '')}` : ''}`;
+    const err = k === 'sms' && noNumberSms(dl) ? 'GoHighLevel has no phone number for texts' : x.error;
+    const label = `${name} ${w[x.status] || 'status unknown'}${bad && err ? `: ${err.replace(/^(Text|Email): /, '').replace(/\.$/, '')}` : ''}`;
     add(label, x.at, bad ? 'bad' : ['delivered', 'read', 'opened', 'clicked'].includes(x.status) ? 'ok' : 'wait');
   }
   if (dl?.none) add('No text or email found in GoHighLevel', null, 'wait');
   else if (!dl?.sms && !dl?.email && age > CHECK_FROM_MS) add('Checking delivery', null, 'wait');
+  if (dl?.resentVia?.channel === 'quo' && !dl.resentVia.pending) add('Text sent again through Quo', dl.resentVia.at, 'ok');
   return tl;
 }
 // Šta zlatar može uraditi: samo kad ništa nije stiglo do kupca (Quo odbio ili tag nije prošao), ne za neisporuku iznutra.
 const canRetryRow = (r, dl) => r.status === 'failed' && r.ev !== 'test' && !badOf(dl).length;
+
+// "Send text via Quo": GHL SMS je pao, Quo je spreman. Vraća null (može) ili { status, error } sa razlogom zašto ne.
+const quoReadyOf = (q) => !!(q?.key && (q.fromId || q.from));
+function resendBlock(r, dl, { quoReady, phone, consent, optedOut }) {
+  if (r.channel === 'quo' || r.status !== 'sent' || r.ev === 'test' || !r.lead_id || !['failed', 'undelivered'].includes(dl?.sms?.status)) return { status: 400, error: 'Only a text that GoHighLevel could not deliver can be sent through Quo.' };
+  if (dl.resentVia) return { status: 409, error: 'Already sent through Quo.' };
+  if (!quoReady) return { status: 400, error: 'Connect Quo and pick your number first.' };
+  if (!DEFAULT_TEMPLATES[r.ev]) return { status: 400, error: 'This step has no text message.' };
+  const to = toE164(phone);
+  if (!to) return { status: 400, error: 'This customer has no valid phone number.' };
+  const c = consent && typeof consent === 'object' ? consent : {};
+  if (STEP_INFO[r.ev]?.mkt ? !c.mkt : !c.sms) return { status: 400, error: 'This customer did not agree to texts, so nothing was sent.' };
+  if (optedOut) return { status: 400, error: 'This customer opted out of texts, so nothing was sent.' };
+  return null;
+}
+const optoutSet = async (env, clientId) => new Set((await env.DB.prepare('SELECT phone FROM sms_optouts WHERE client_id = ?').bind(clientId).all()).results.map((x) => x.phone));
 
 // Stavke za karticu Needs attention (zadnjih 7 dana, bez odbačenih), grupisane po vrsti, najnovije prvo.
 async function attentionOf(env, client, d, now) {
@@ -2622,20 +2645,24 @@ async function attentionOf(env, client, d, now) {
   const g = d.ghl || {};
   const q = d.quo || {};
   const dismissed = new Set(st.dismissed);
-  const rows = (await env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.channel, e.target, e.acked_at, e.ext_id, e.tries, e.delivery, e.lead_id, l.name, l.email, l.lead_no
+  const rows = (await env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.channel, e.target, e.acked_at, e.ext_id, e.tries, e.delivery, e.lead_id, l.name, l.email, l.lead_no, l.phone, l.consent
       FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id
       WHERE e.client_id = ? AND e.at > ? AND e.ev != 'test' AND (e.status = 'failed' OR (e.status = 'sent' AND ((COALESCE(e.channel, 'ghl') = 'ghl' AND e.acked_at IS NULL AND e.at < ?) OR e.delivery IS NOT NULL)))
         AND NOT (e.status = 'failed' AND EXISTS (SELECT 1 FROM ghl_events x WHERE x.client_id = e.client_id AND x.lead_id = e.lead_id AND x.ev = e.ev AND COALESCE(x.appt_id, '') = COALESCE(e.appt_id, '') AND x.status = 'sent' AND x.at > e.at))
       ORDER BY e.at DESC LIMIT 300`).bind(client.id, now - ATTN_MS, now - NOACK_MS).all()).results;
   const items = [];
+  const quoReady = quoReadyOf(q);
+  const opt = quoReady ? await optoutSet(env, client.id) : new Set();
   for (const r of rows) {
     if (dismissed.has(r.id)) continue;
     const dl = parseDelivery(r.delivery);
-    const h = rowHealth(r, dl, now);
+    if (dl.resentVia) continue; // poslano ponovo preko Quo-a: više ne traži pažnju
+    const h = rowHealth(r, dl, now, quoReady);
     if (!h) continue;
+    const canResend = !resendBlock(r, dl, { quoReady, phone: r.phone, consent: parseJson(r.consent), optedOut: opt.has(toE164(r.phone)) });
     items.push({
       id: r.id, kind: h.kind, rowId: r.id, name: r.name || '', email: r.email || '', ref: leadRef(r.lead_no), step: STEP_INFO[r.ev]?.name || r.ev, ev: r.ev,
-      channel: r.channel === 'quo' ? 'quo' : 'ghl', at: r.at, title: h.kind === 'failed' && !badOf(dl).length ? (r.channel === 'quo' ? 'Text not sent' : 'Could not send to GHL') : h.text, reason: h.reason, fix: h.fix, canRetry: canRetryRow(r, dl),
+      channel: r.channel === 'quo' ? 'quo' : 'ghl', at: r.at, title: h.kind === 'failed' && !badOf(dl).length ? (r.channel === 'quo' ? 'Text not sent' : 'Could not send to GHL') : h.text, reason: h.reason, fix: h.fix, canRetry: canRetryRow(r, dl), canResend,
     });
   }
   const ghlOn = g.enabled === true && !!g.token && !!g.locationId;
@@ -2717,7 +2744,7 @@ async function healthSweep(env, now = Date.now(), clientId = null) {
       ORDER BY e.at DESC LIMIT 60`).bind(...[now - CHECK_MAX_AGE, ...(clientId ? [clientId] : []), now - NOACK_MS]).all()).results;
   for (const r of rows) {
     const dl = parseDelivery(r.delivery);
-    const h = rowHealth(r, dl, now);
+    const h = rowHealth(r, dl, now, quoReadyOf(parseJson(r.client_data).quo));
     if (!h) continue;
     const g = parseJson(r.client_data).ghl || {};
     // Poruka koja se još može sama ponoviti (sweep pokušava do 3 puta) čeka; GHL bez potvrde javlja samo ako je taj workflow ranije radio.
@@ -2726,7 +2753,7 @@ async function healthSweep(env, now = Date.now(), clientId = null) {
     const bad = badOf(dl);
     const what = r.channel === 'quo' || (bad.length === 1 && bad[0] === 'sms') ? 'Text' : bad.length === 1 && bad[0] === 'email' ? 'Email' : 'Message';
     const verb = h.kind === 'noack' ? 'could not be confirmed' : bad.includes('email') && dl.email.status === 'bounced' && !bad.includes('sms') ? 'bounced' : h.kind === 'failed' && !bad.length ? 'was not sent' : 'was not delivered';
-    const why = h.kind === 'noack' ? 'GoHighLevel did not confirm the workflow' : shortWhy(dl.sms?.code, bad.length ? ghlBadReason(dl) : r.error || '');
+    const why = h.kind === 'noack' ? 'GoHighLevel did not confirm the workflow' : noNumberSms(dl) ? noNumberShort(dl).replace(/\.$/, '') : shortWhy(dl.sms?.code, bad.length ? ghlBadReason(dl) : r.error || '');
     // Ponuda sa SMS-om koji Quo nije isporučio već ima svoje obavještenje (quote_text_failed).
     if (!(r.ev === 'quote_ready' && r.channel === 'quo' && bad.includes('sms'))) await logEvent(env, r.lead_id, 'msg_failed', { what, verb, why, kind: h.kind }, now);
     await env.DB.prepare(`UPDATE ghl_events SET delivery = json_set(COALESCE(delivery, '{}'), '$.notified', 1) WHERE id = ?`).bind(r.id).run();
@@ -2759,6 +2786,53 @@ async function retryEvent(env, client, rowId, now = Date.now()) {
   if (res.status === 'failed') return { status: 502, error: `Could not send: ${res.error}` };
   if (res.status === 'skipped') return { status: 400, error: `Nothing was sent (${res.error}).` };
   if (res.status === 'locked') return { status: 409, error: 'This message is already being sent.' };
+  return { status: 200 };
+}
+
+// "Send text via Quo": isti SMS koji bi otišao preko Quo-a za taj događaj, za red kojem je GHL SMS pao. Ne šalje tag ni mejl ponovo.
+// preview = samo tekst i broj za potvrdu. Novi red u istoriji: id "quo:<originalni id>" (kraj id-a ostaje vrijeme slanja ponude, pa Quo webhook javlja isporuku i na kartici leada).
+async function quoResend(env, client, rowId, preview, now = Date.now()) {
+  const row = await env.DB.prepare(`SELECT id, lead_id, appt_id, ev, tag, status, channel, delivery, at FROM ghl_events WHERE id = ? AND client_id = ?`).bind(String(rowId || '').slice(0, 300), client.id).first();
+  if (!row) return { status: 404, error: 'Not found.' };
+  const d = parseJson(client.data);
+  const st = autoOf(d);
+  const quo = await quoConfig(env, client);
+  const dl = parseDelivery(row.delivery);
+  const lead = row.lead_id ? await env.DB.prepare(`SELECT l.*, f.data AS form_data, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.id = ? AND f.client_id = ?`).bind(row.lead_id, client.id).first() : null;
+  if (!lead) return { status: 409, error: 'This message has no customer to send to.' };
+  const to = toE164(lead.phone);
+  const optedOut = !!to && !!(await env.DB.prepare('SELECT 1 AS x FROM sms_optouts WHERE client_id = ? AND phone = ?').bind(client.id, to).first());
+  const why = resendBlock(row, dl, { quoReady: !!quo, phone: lead.phone, consent: parseJson(lead.consent), optedOut });
+  if (why) return why;
+  const storeTz = bookingSettings(d.booking).tz;
+  const appt = row.appt_id ? await env.DB.prepare(`SELECT *, json_extract(ghl, '$.meet') AS meet FROM appointments WHERE id = ?`).bind(row.appt_id).first()
+    : await env.DB.prepare(`SELECT *, json_extract(ghl, '$.meet') AS meet FROM appointments WHERE lead_id = ? AND status = 'booked' AND start_at > ? ORDER BY start_at LIMIT 1`).bind(lead.id, now).first();
+  const newId = `quo:${row.id}`;
+  const tl = offerTimeline({ pricing: d.pricing || {}, quotes: parseJson(lead.quotes), lead: { createdAt: lead.created_at } }, now);
+  const values = await autoFields(env, lead, { tl, appt, storeTz });
+  const text = (await quoSmsText(env, client, st, lead, values, { ev: row.ev, key: newId })).slice(0, 1600);
+  if (preview) return { text, to: maskPhone(to) };
+  // Zaključavanje prije slanja: dva klika ne mogu poslati dvije poruke.
+  const claim = await env.DB.prepare(`UPDATE ghl_events SET delivery = json_set(COALESCE(delivery, '{}'), '$.resentVia', json(?)) WHERE id = ? AND client_id = ? AND json_extract(delivery, '$.resentVia') IS NULL`).bind(JSON.stringify({ channel: 'quo', at: now, id: newId, pending: 1 }), row.id, client.id).run();
+  if (!claim.meta?.changes) return { status: 409, error: 'Already sent through Quo.' };
+  const unclaim = () => env.DB.prepare(`UPDATE ghl_events SET delivery = json_remove(delivery, '$.resentVia') WHERE id = ?`).bind(row.id).run().catch(() => {});
+  let out;
+  try {
+    out = await quoSend(quo.key, quo.from, to, text, quoFetch(env));
+  } catch (e) {
+    await unclaim();
+    if (e.code === '0201400') {
+      await env.DB.prepare('INSERT OR IGNORE INTO sms_optouts (client_id, phone, at, source) VALUES (?, ?, ?, ?)').bind(client.id, to, Date.now(), 'quo-error').run();
+      await logEvent(env, lead.id, 'sms_optout', { via: 'quo' });
+      return { status: 400, error: 'This customer opted out of texts, so nothing was sent.' };
+    }
+    if (!['0202400', '0203400'].includes(e.code)) await quoNote(env, client.id, false, e.message);
+    return { status: 502, error: `Could not send: ${e.message}` };
+  }
+  await env.DB.prepare(`INSERT INTO ghl_events (id, client_id, lead_id, appt_id, ev, tag, at, status, tries, channel, target, body, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'sent', 1, 'quo', ?, ?, ?)`)
+    .bind(newId, client.id, row.lead_id, row.appt_id || null, row.ev, row.tag || null, now, maskPhone(to), text, out.id || null).run();
+  await env.DB.prepare(`UPDATE ghl_events SET delivery = json_set(delivery, '$.resentVia', json(?)) WHERE id = ?`).bind(JSON.stringify({ channel: 'quo', at: now, id: newId }), row.id).run();
+  await quoNote(env, client.id, true);
   return { status: 200 };
 }
 
@@ -2835,9 +2909,10 @@ async function workflowsView(env, client, origin, at = 0) {
     }
     return { key: fl.key, title: fl.title, state, lanes };
   });
-  const hist = (await env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.channel, e.target, e.body, e.acked_at, e.ext_id, e.delivery, e.lead_id, l.name, l.email, l.lead_no, json_extract(l.quotes, '$.sent.by') AS qby
+  const hist = (await env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.channel, e.target, e.body, e.acked_at, e.ext_id, e.delivery, e.lead_id, l.name, l.email, l.lead_no, l.phone, l.consent, json_extract(l.quotes, '$.sent.by') AS qby
       FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.client_id = ? ORDER BY e.at DESC LIMIT 100`).bind(client.id).all()).results;
   const attention = ghlOn || quoReady || ghlConnected ? await attentionOf(env, client, d, now) : [];
+  const histOpt = quoReady ? await optoutSet(env, client.id) : new Set();
   const hookUrl = g.hookKey ? `${origin}/api/hooks/ghl/${g.hookKey}` : '';
   // Ime radnje kao u pravim porukama (storeOf: brand forme), ne interno ime klijenta u adminu.
   const brandRow = await env.DB.prepare(`SELECT data FROM forms WHERE client_id = ? ORDER BY rowid LIMIT 1`).bind(client.id).first().catch(() => null);
@@ -2854,11 +2929,12 @@ async function workflowsView(env, client, origin, at = 0) {
     connections: await connectionsView(env, client, d, { ghlConnected, ghlOn, conn, st, now }),
     history: hist.map((r) => {
       const dl = parseDelivery(r.delivery);
-      const h = r.ev === 'test' ? null : rowHealth(r, dl, now);
+      const h = r.ev === 'test' ? null : rowHealth(r, dl, now, quoReady);
       return {
         id: r.id, ev: r.ev, tag: r.tag, at: r.at, status: r.status, error: r.error || null, channel: r.channel === 'quo' ? 'quo' : 'ghl', target: r.target || '', body: r.body || '', ackedAt: r.acked_at || null,
         name: r.name || '', email: r.email || '', ref: leadRef(r.lead_no), step: r.ev === 'test' ? 'Test message' : STEP_INFO[r.ev]?.name || r.ev, group: EVENTS[r.ev]?.[1] || '',
         show: r.ev === 'test' ? null : rowShow(r, dl, now), fix: h?.fix || null, reason: h?.reason || null, canRetry: r.ev === 'test' ? false : canRetryRow(r, dl) && !hist.some((x) => x.lead_id === r.lead_id && x.ev === r.ev && x.status === 'sent' && x.at > r.at), timeline: r.ev === 'test' ? [] : rowTimeline(r, dl, now, r.qby),
+        canResend: r.ev !== 'test' && !resendBlock(r, dl, { quoReady, phone: r.phone, consent: parseJson(r.consent), optedOut: histOpt.has(toE164(r.phone)) }), resentVia: dl.resentVia ? { channel: 'quo', at: dl.resentVia.at, id: dl.resentVia.id } : null,
         delivery: { sms: dl.sms ? { status: dl.sms.status, error: dl.sms.error || '' } : null, email: dl.email ? { status: dl.email.status, error: dl.email.error || '' } : null, none: !!dl.none },
       };
     }),
@@ -2920,7 +2996,7 @@ async function portalWorkflows(request, env, ctx, client, sess, p) {
 
   // Needs attention (29.11.2026): odbaci stavku (pamti se po id-u) ili ponovi poruku koja nije stigla do kupca.
   if (p === '/api/portal/workflows/dismiss' && request.method === 'POST') {
-    const ids = (Array.isArray(b.ids) ? b.ids : [b.id]).map((x) => String(x ?? '').slice(0, 80)).filter((x) => /^[A-Za-z0-9:._-]{3,80}$/.test(x)).slice(0, 50);
+    const ids = (Array.isArray(b.ids) ? b.ids : [b.id]).map((x) => String(x ?? '').slice(0, 80)).filter((x) => /^[A-Za-z0-9:._-]{3,80}$/.test(x)).slice(0, 100);
     if (!ids.length) return bad('Nothing to dismiss.');
     const fresh = parseJson((await env.DB.prepare('SELECT data FROM clients WHERE id = ?').bind(client.id).first())?.data);
     const cur = autoOf(fresh);
@@ -2931,6 +3007,12 @@ async function portalWorkflows(request, env, ctx, client, sess, p) {
   if (p === '/api/portal/workflows/retry' && request.method === 'POST') {
     const out = await retryEvent(env, { ...client, data: (await env.DB.prepare('SELECT data FROM clients WHERE id = ?').bind(client.id).first())?.data || client.data }, b.id);
     if (out.status !== 200) return json({ error: out.error }, out.status);
+    return view();
+  }
+  if (p === '/api/portal/workflows/quo-resend' && request.method === 'POST') {
+    const out = await quoResend(env, { ...client, data: (await env.DB.prepare('SELECT data FROM clients WHERE id = ?').bind(client.id).first())?.data || client.data }, b.id, b.preview === true);
+    if (out.error) return json({ error: out.error }, out.status);
+    if (b.preview === true) return json({ text: out.text, to: out.to });
     return view();
   }
   if (p.startsWith('/api/portal/workflows/')) return json({ error: 'Not found' }, 404);

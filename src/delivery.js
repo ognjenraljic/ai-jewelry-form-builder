@@ -104,8 +104,26 @@ export function ghlBadText(dl) {
   const parts = bad.map((k) => (k === 'sms' ? `Text ${SMS_WORD[dl.sms.status] || 'failed'}` : dl.email.status === 'bounced' ? 'Email bounced' : 'Email failed'));
   return parts.join(' and ');
 }
+// GHL nema broj za SMS ("No numbers available in the account. Buy a number to send SMS.").
+export const isNoNumberError = (t) => /no numbers? available|buy a number/i.test(String(t ?? ''));
+export const noNumberSms = (dl) => !!dl?.sms && ['failed', 'undelivered'].includes(dl.sms.status) && isNoNumberError(dl.sms.error);
+const EMAIL_OK = ['delivered', 'read', 'opened', 'clicked'];
+// Šta se zna o mejlu iste poruke, jednom rečenicom.
+export function emailSentence(dl) {
+  const e = dl?.email;
+  if (e && EMAIL_OK.includes(e.status)) return 'The email was delivered.';
+  if (e && ['failed', 'bounced', 'undelivered'].includes(e.status)) return `The email did not arrive either: ${String(e.error || 'GoHighLevel could not deliver it').replace(/^Email: /, '').replace(/\.$/, '')}.`;
+  return 'We could not check the email.';
+}
+export const NO_NUMBER_REASON = 'We tried to send the text through GoHighLevel, but GoHighLevel has no phone number for texts.';
+export const noNumberReason = (dl) => `${NO_NUMBER_REASON} ${emailSentence(dl)}`;
+// Kratko, za obavještenje ("Text to Ava was not delivered: ...").
+export const noNumberShort = (dl) => `GoHighLevel has no phone number for texts. ${emailSentence(dl)}`;
+export const FIX_QUO_RESEND = 'Texts now go through Quo. Send this one with Send text via Quo, or text the customer from the Quo app.';
 export function ghlBadReason(dl) {
-  return badOf(dl).map((k) => {
+  const nn = noNumberSms(dl);
+  return badOf(dl).filter((k) => !(nn && k === 'email')).map((k) => {
+    if (k === 'sms' && nn) return noNumberReason(dl);
     const e = dl[k].error;
     if (e) return `${k === 'sms' ? 'Text' : 'Email'}: ${e}`;
     return k === 'sms' ? 'GoHighLevel could not deliver the text. It usually means no registered phone number or an unapproved A2P registration.' : 'GoHighLevel could not deliver the email. The address may be wrong or blocked.';
