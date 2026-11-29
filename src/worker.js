@@ -2583,7 +2583,13 @@ function rowShow(r, dl, now) {
   if (ok('email')) return { key: 'delivered', text: 'Email delivered' };
   if (ok('sms')) return { key: 'delivered', text: 'Text delivered' };
   if (dl?.sms?.status === 'opt_out') return { key: 'skipped', text: 'Text blocked: opted out' };
-  if (r.acked_at) return { key: 'ran', text: 'Ran in GHL' };
+  // GHL za mejl često ostane na "sent" (bez potvrde isporuke): to je i dalje više od "Ran in GHL" (29.11.2026).
+  const sentish = (k) => dl?.[k] && ['sent', 'pending', 'queued', 'scheduled'].includes(dl[k].status);
+  if (sentish('sms') && sentish('email')) return { key: 'sent', text: 'Text and email sent' };
+  if (sentish('email')) return { key: 'sent', text: 'Email sent' };
+  if (sentish('sms')) return { key: 'sent', text: 'Text sent' };
+  if (dl?.none) return { key: 'ran', text: 'Ran, no message found' };
+  if (r.acked_at) return { key: 'ran', text: now - r.at < 2 * 3600_000 ? 'Ran in GHL · checking' : 'Ran in GHL' };
   return { key: 'sent', text: 'Sent to GHL' };
 }
 // Vremenska linija reda: poslano, potvrda, stvarna isporuka (svaki korak { label, at, s: ok | bad | warn | wait }).
@@ -2617,6 +2623,7 @@ function rowTimeline(r, dl, now, by) {
   }
   if (dl?.none) add('No text or email found in GoHighLevel', null, 'wait');
   else if (!dl?.sms && !dl?.email && age > CHECK_FROM_MS) add('Checking delivery', null, 'wait');
+  if (Number(dl?.checkedAt) && !dl?.final) add(`Last checked with GoHighLevel`, Number(dl.checkedAt), 'wait');
   if (dl?.resentVia?.channel === 'quo' && !dl.resentVia.pending) add('Text sent again through Quo', dl.resentVia.at, 'ok');
   return tl;
 }
@@ -2940,7 +2947,7 @@ async function workflowsView(env, client, origin, at = 0) {
     }),
     attention,
     counts,
-    meta: { templateVars: TEMPLATE_VARS, example: exampleVars(store), store, now },
+    meta: { templateVars: TEMPLATE_VARS, example: exampleVars(store), store, now, tz: bookingSettings(d.booking).tz || 'America/Denver' },
   };
 }
 

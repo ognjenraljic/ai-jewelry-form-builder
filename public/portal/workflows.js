@@ -78,6 +78,17 @@ const post = (path, body) => C.api(`/api/portal/quo/${path}`, { method: 'POST', 
 
 // ---------- Pomoćne ----------
 const fmt = (t) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// Vrijeme radnje uz lokalno vrijeme pregledača (29.11.2026: "vremena su čudna, sve u 6 pm"). Poruke ponude i recenzije
+// čekaju dnevni prozor kupca (10-19 h, zadnji podsjetnici 9-21 h), pa krenu zajedno kad kod kupca bude 10 h.
+const browserTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ''; } })();
+function storeTime(t, d) {
+  const tz = d?.meta?.tz;
+  if (!tz || tz === browserTz) return '';
+  let txt = '';
+  try { txt = new Date(t).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }); } catch { return ''; }
+  const city = String(tz).split('/').pop().replace(/_/g, ' ');
+  return `<small class="wf-tz" title="Store time (${C.esc(tz)})">${C.esc(txt)} ${C.esc(city)}</small>`;
+}
 const fmtDay = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const stepsOf = (d) => d.flows.flatMap((f) => f.lanes.flatMap((l) => l.steps));
@@ -518,7 +529,7 @@ function historyCard(d) {
         + (h.canRetry && !ro() ? `<p><button type="button" class="btn small" data-wf="retry" data-id="${C.esc(h.id)}" ${W.busy ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button></p>` : '')
         + (h.canResend && !ro() ? `<p>${resendBtn(h.id, false)}</p>` : '') : '');
     return `<tr class="wf-r ${open ? 'is-open' : ''} ${extra ? 'has-x' : ''}" data-wf="row" data-id="${C.esc(h.id)}" tabindex="0">
-      <td data-l="When">${C.esc(fmt(h.at))}</td>
+      <td data-l="When">${C.esc(fmt(h.at))}${storeTime(h.at, d)}</td>
       <td data-l="Customer">${h.email ? `<button type="button" class="wf-who" data-see-lead="${C.esc(h.email)}">${C.esc(h.name || 'Customer')}</button>` : '<span class="faint">Test</span>'}${h.ref ? `<small>${C.esc(h.ref)}</small>` : ''}</td>
       <td data-l="Step">${C.esc(h.step)}</td>
       <td data-l="Channel">${h.channel === 'quo' ? 'Quo SMS' : 'GHL tag'}</td>
@@ -526,7 +537,7 @@ function historyCard(d) {
       <td data-l="Status"><span class="wf-s is-${C.esc(statusKey(h))}">${C.esc(statusText(h))}</span></td>
     </tr>${extra ? `<tr class="wf-x-row ${open ? 'is-open' : ''}" data-wf="row" data-id="${C.esc(h.id)}"><td colspan="6">${extra}</td></tr>` : ''}`;
   }).join('');
-  return `<div class="wf-card wf-hist"><div class="wf-hist-top"><h3>History</h3><div class="wf-chips-row">${chips(GROUPS, W.group, 'fg')}</div><div class="wf-chips-row">${chips(STAT, W.status, 'fs')}</div></div>
+  return `<div class="wf-card wf-hist"><div class="wf-hist-top"><div><h3>History</h3><p class="wf-hist-note">Quote and review messages wait for the customer\'s daytime (10 am to 7 pm their time), so several can go out in the same minute.</p></div><div class="wf-chips-row">${chips(GROUPS, W.group, 'fg')}</div><div class="wf-chips-row">${chips(STAT, W.status, 'fs')}</div></div>
     ${rows.length ? `<div class="wf-dt-wrap"><table class="wf-dt"><thead><tr><th>When</th><th>Customer</th><th>Step</th><th>Channel</th><th>To</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>${rows.length > W.shown ? `<div class="wf-more-row"><button type="button" class="btn small" data-wf="more">Show more (${rows.length - W.shown})</button></div>` : ''}`
       : '<p class="wf-empty">Nothing sent yet. Steps start sending once automations are on and a channel is connected.</p>'}
   </div>`;

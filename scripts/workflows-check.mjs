@@ -551,7 +551,7 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   await ackK(cK1.id, 'JL Quote Ready');
   vk = await wfAt(K);
   const h1b = rowOf(vk, h1.id);
-  ok(h1b.show.text === 'Ran in GHL' && h1b.show.key === 'ran' && h1b.timeline.map((x) => x.label).join('|').startsWith('Approved by you|Tag sent to GHL|GHL workflow ran'), `istorija: sa ack-om "Ran in GHL", ne "Delivered by GHL" (${h1b.show.text}; ${h1b.timeline.map((x) => x.label).join(' > ')})`);
+  ok(h1b.show.text.startsWith('Ran in GHL') && !/Delivered/.test(h1b.show.text) && h1b.show.key === 'ran' && h1b.timeline.map((x) => x.label).join('|').startsWith('Approved by you|Tag sent to GHL|GHL workflow ran'), `istorija: sa ack-om "Ran in GHL", ne "Delivered by GHL" (${h1b.show.text}; ${h1b.timeline.map((x) => x.label).join(' > ')})`);
   // GHL razgovor: SMS pao (nema registrovanog broja), mejl stigao
   const sentAt1 = h1.at;
   await addMsg(cK1.id, 'TYPE_SMS', 'failed', { dateAdded: sentAt1 + 8000, error: 'No registered phone number' });
