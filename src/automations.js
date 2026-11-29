@@ -72,6 +72,8 @@ export function autoSettings(raw) {
     reviewDays: int(a.reviewDays, 0, 14, AUTO_DEFAULTS.reviewDays), grillzReviewDays: int(a.grillzReviewDays, 0, 14, AUTO_DEFAULTS.grillzReviewDays),
     texts: a.texts === 'quo' ? 'quo' : 'ghl', quoteMode: a.quoteMode === 'auto' ? 'auto' : 'approve', reviewLink: cleanReviewLink(a.reviewLink) || '', sender: /^[^<>]{1,40}$/.test(String(a.sender || '').trim()) ? String(a.sender).trim() : '',
     templates, disabled,
+    // Needs attention (29.11.2026): id-jevi stavki koje je zlatar odbacio.
+    dismissed: Array.isArray(a.dismissed) ? a.dismissed.map((x) => String(x).slice(0, 80)).slice(-300) : [],
   };
 }
 export const cleanReviewLink = (v) => { const t = String(v || '').trim(); return /^https:\/\/[^\s<>"']{4,280}$/.test(t) ? t : ''; };

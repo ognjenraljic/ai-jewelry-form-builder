@@ -7,7 +7,7 @@ const W = {
   view: {}, drafts: {}, keyDraft: '', testDraft: '', secretDraft: '', timer: 0,
 };
 
-const STATE_LABEL = { live: 'Live', published: 'Published', waiting: 'Waiting', not_connected: 'Not connected', error: 'Error', off: 'Off' };
+const STATE_LABEL = { live: 'Live', published: 'Published', waiting: 'Waiting', not_connected: 'Not connected', error: 'Error', warn: 'Check', off: 'Off' };
 const ICON = {
   sms: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5h16v10.5H10l-4.5 3.5V16H4z"/></svg>',
   bell: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 5.5 2 7 2 7H4s2-1.5 2-7z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
@@ -63,12 +63,13 @@ async function load(quiet = false) {
   if (!quiet) { W.loading = true; C.rerender(); }
   try { W.data = await C.api('/api/portal/workflows'); W.error = ''; } catch (e) { W.error = e.message || 'Could not load Workflows.'; }
   W.loading = false;
+  if (W.data && C.P.notif) C.P.notif.attention = (W.data.attention || []).length;
   if (C.P.tab === 'workflows') C.rerender();
 }
 // Svaka promjena vraća cijelo stanje; greška ide u poruku iznad kartica.
 async function act(label, fn) {
   W.busy = label; W.flash = null; C.rerender();
-  try { const r = await fn(); if (r && r.flows) W.data = r; } catch (e) { W.flash = { kind: 'bad', text: e.message || 'Something went wrong.' }; }
+  try { const r = await fn(); if (r && r.flows) { W.data = r; if (C.P.notif) C.P.notif.attention = (r.attention || []).length; } } catch (e) { W.flash = { kind: 'bad', text: e.message || 'Something went wrong.' }; }
   W.busy = '';
   C.rerender();
 }
@@ -103,7 +104,7 @@ const flowPill = (f, d) => {
   const quo = d.channel === 'quo';
   const m = {
     live: ['live', 'Live'], partial: ['partial', 'Partly live'], published: ['published', 'Published'], waiting: ['waiting', quo ? 'Ready, no sends yet' : 'Waiting for GoHighLevel'],
-    not_connected: ['not_connected', 'Not connected'], error: ['error', 'Needs attention'], off: ['off', 'Off'],
+    not_connected: ['not_connected', 'Not connected'], error: ['error', 'Needs attention'], warn: ['warn', 'Check workflow'], off: ['off', 'Off'],
   }[f.state] || ['off', f.state];
   return `<span class="wf-pill is-${m[0]}">${m[1]}</span>`;
 };
@@ -130,6 +131,7 @@ export function workflowsView() {
   return `<section class="wf ${ro() ? 'is-ro' : ''}">
     ${head(d)}
     ${W.flash ? `<p class="wf-flash is-${W.flash.kind}" role="status">${C.esc(W.flash.text)}</p>` : ''}
+    ${attentionCard(d)}
     ${connectionsCard(d)}
     ${channelCard(d)}
     ${d.flows.map((f) => flowCard(f, d)).join('')}
@@ -156,7 +158,7 @@ function head(d) {
 // ---------- Connections ----------
 // Samo ono što smo vidjeli da radi je zeleno; ostalo je pošteno "Check in GoHighLevel" sa uputom.
 const CONN_PILL = { ok: 'Working', warn: 'Set up', bad: 'Needs attention', off: 'Not connected', manual: 'Check in GoHighLevel' };
-const CONN_ICON = { ghl: '<i class="wf-mono">HL</i>', quo: '<i class="wf-mono">Q</i>', phone: ICON.phone, calendar: ICON.cal, meet: ICON.video, gmail: ICON.mail2, a2p: ICON.shield };
+const CONN_ICON = { ghl: '<i class="wf-mono">HL</i>', quo: '<i class="wf-mono">Q</i>', phone: ICON.phone, calendar: ICON.cal, meet: ICON.video, gmail: ICON.mail2, a2p: ICON.shield, delivery: ICON.shield };
 const fmtShort = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 // +13035550100 -> +1 303 555 0100 (ostale vrijednosti ostaju kakve jesu).
 const fmtPhone = (v) => (/^\+1\d{10}$/.test(String(v || '')) ? String(v).replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '+1 $1 $2 $3') : v);
@@ -319,7 +321,7 @@ function drawLinks() {
       const ux = dx / L, uy = dy / L;
       const kind = LINK_KIND[`${A.dataset.ev}>${B.dataset.ev}`] || 'seq';
       const sB = findStep(W.data, B.dataset.ev);
-      const st = !sB ? 'idle' : ['live', 'published', 'error', 'off'].includes(sB.state) ? sB.state : 'idle';
+      const st = !sB ? 'idle' : ['live', 'published', 'error', 'off'].includes(sB.state) ? sB.state : sB.state === 'warn' ? 'published' : 'idle';
       const x1 = ax + ux * ra, y1 = ay + uy * ra, x2 = bx - ux * rb, y2 = by - uy * rb;
       const g = sv('g', { class: `wf-lk is-${st} k-${kind}` });
       const arrow = kind === 'seq';
@@ -423,7 +425,7 @@ function panel(d) {
   const preview = s.hasText ? render(draft, vars(d)) : '';
   const consent = !s.hasText ? 'No customer text. This step only tells your GoHighLevel workflow.' : s.needsMkt ? 'Customer consent: marketing texts.' : 'Customer consent: texts about their request.';
   const recent = d.history.filter((h) => h.ev === s.ev).slice(0, 10);
-  const stateText = { live: s.channel === 'quo' ? 'Live. Texts for this step are going out through Quo.' : `Live. GoHighLevel confirmed this workflow${s.ackAt ? ` on ${fmtDay(s.ackAt)}` : ''}.`, published: 'Published in GoHighLevel. It turns Live after its first run reaches the ack webhook.', waiting: s.hint, not_connected: s.hint, error: s.hint, off: s.workflow === 'published' && s.channel !== 'quo' ? `${s.hint} The GoHighLevel workflow is published and ready.` : s.workflow && s.channel !== 'quo' ? `${s.hint} The GoHighLevel workflow exists but is not published yet.` : s.hint }[s.state];
+  const stateText = { live: s.channel === 'quo' ? 'Live. Texts for this step are going out through Quo.' : `Live. GoHighLevel confirmed this workflow${s.ackAt ? ` on ${fmtDay(s.ackAt)}` : ''}.`, published: 'Published in GoHighLevel. It turns Live after its first run reaches the ack webhook.', waiting: s.hint, not_connected: s.hint, error: s.hint, warn: s.hint, off: s.workflow === 'published' && s.channel !== 'quo' ? `${s.hint} The GoHighLevel workflow is published and ready.` : s.workflow && s.channel !== 'quo' ? `${s.hint} The GoHighLevel workflow exists but is not published yet.` : s.hint }[s.state];
   return `<div class="wf-scrim" data-wf="close"></div>
   <aside class="wf-panel" role="dialog" aria-label="${C.esc(s.name)}" aria-modal="true">
     <header><div><small>${C.esc(chanLabel(s))}</small><h3>${C.esc(s.name)}</h3></div><button type="button" class="wf-x" data-wf="close" aria-label="Close">${ICON.close}</button></header>
@@ -463,9 +465,43 @@ function panel(d) {
   </aside>`;
 }
 
+// ---------- Needs attention ----------
+const ATTN_GROUP = { failed: 'Message not sent', noack: 'GoHighLevel did not confirm the workflow', ghl_bad: 'GoHighLevel could not deliver', quo: 'Quo connection', scope: 'Missing GoHighLevel scopes' };
+function attentionCard(d) {
+  const items = d.attention || [];
+  if (!items.length) return '';
+  const shown = W.attnAll ? items : items.slice(0, 10);
+  let last = '';
+  const lis = shown.map((it) => {
+    const head = it.kind !== last ? `<li class="wf-ag" aria-hidden="true">${C.esc(ATTN_GROUP[it.kind] || it.kind)}</li>` : '';
+    last = it.kind;
+    const who = [it.name, it.step, it.channel === 'quo' ? 'Quo text' : 'GoHighLevel'].filter(Boolean).join(' · ');
+    return `${head}<li class="wf-ai is-${C.esc(it.kind)}">
+      <div class="wf-ai-main">
+        <div class="wf-ai-head"><b>${C.esc(it.title)}</b><time>${C.esc(fmt(it.at))}</time></div>
+        <p class="wf-ai-who">${C.esc(who)}</p>
+        <p class="wf-ai-why">${C.esc(it.reason)}</p>
+        ${it.fix ? `<p class="wf-ai-fix"><b>How to fix</b> ${C.esc(it.fix)}</p>` : ''}
+      </div>
+      <div class="wf-ai-act">
+        ${it.email ? `<button type="button" class="btn small" data-see-lead="${C.esc(it.email)}">Open lead</button>` : ''}
+        ${it.canRetry ? `<button type="button" class="btn small primary" data-wf="retry" data-id="${C.esc(it.id)}" ${W.busy || ro() ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button>` : ''}
+        <button type="button" class="btn small" data-wf="dismiss" data-id="${C.esc(it.id)}" ${W.busy || ro() ? 'disabled' : ''} aria-label="Dismiss: ${C.esc(it.title)}">Dismiss</button>
+      </div></li>`;
+  }).join('');
+  return `<div class="wf-card wf-attn" role="region" aria-label="Needs attention">
+    <div class="wf-attn-top"><h3>Needs attention <span class="wf-attn-n">${items.length}</span></h3><p>Texts and emails that did not go out, did not arrive, or that GoHighLevel did not confirm. Last 7 days.</p></div>
+    <ul class="wf-attn-list">${lis}</ul>
+    ${items.length > 10 ? `<div class="wf-more-row"><button type="button" class="btn small" data-wf="attn-all">${W.attnAll ? 'Show fewer' : `Show all (${items.length})`}</button></div>` : ''}
+  </div>`;
+}
+
 // ---------- Istorija ----------
-const statusKey = (h) => (h.status === 'sent' ? (h.ackedAt ? 'delivered' : 'sent') : h.status);
-const statusText = (h) => ({ delivered: h.channel === 'quo' ? 'Delivered' : 'Delivered by GHL', sent: 'Sent', failed: 'Failed', skipped: 'Skipped', holdout: 'Control group', sending: 'Sending' }[statusKey(h)] || h.status);
+// Natpis kaže šta se zna: "Ran in GHL" znači samo da je workflow krenuo; stvarna isporuka ("Delivered", "Text failed") stiže iz GHL razgovora i Quo-a.
+const statusKey = (h) => h.show?.key || (h.status === 'sent' ? (h.ackedAt ? (h.channel === 'quo' ? 'delivered' : 'ran') : 'sent') : h.status);
+const statusText = (h) => h.show?.text || ({ delivered: 'Delivered', ran: 'Ran in GHL', sent: h.channel === 'quo' ? 'Sent' : 'Sent to GHL', failed: 'Failed', skipped: 'Skipped', holdout: 'Control group', sending: 'Sending' }[statusKey(h)] || h.status);
+const fmtTime = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const timeline = (h) => (h.timeline?.length ? `<ol class="wf-tl" aria-label="What happened">${h.timeline.map((x) => `<li class="is-${C.esc(x.s)}"><i aria-hidden="true"></i><span>${C.esc(x.label)}</span>${x.at ? `<time>${C.esc(fmtTime(x.at))}</time>` : ''}</li>`).join('')}</ol>` : '');
 function historyCard(d) {
   const GROUPS = [['all', 'All'], ['offer', 'Quote'], ['appts', 'Appointments'], ['reviews', 'Reviews']];
   const STAT = [['all', 'Any status'], ['sent', 'Sent'], ['failed', 'Failed'], ['skipped', 'Skipped'], ['holdout', 'Control group']];
@@ -473,8 +509,10 @@ function historyCard(d) {
   const chips = (list, cur, key) => list.map(([k, t]) => `<button type="button" class="wf-chip ${cur === k ? 'on' : ''}" data-wf="${key}" data-v="${k}" aria-pressed="${cur === k}">${t}</button>`).join('');
   const body = rows.slice(0, W.shown).map((h) => {
     const open = W.open === h.id;
-    const why = h.error || (h.status === 'holdout' ? 'Held back on purpose so you can measure what the messages add.' : '');
-    const extra = (h.body ? `<p class="${open ? '' : 'is-clamp'}">${C.esc(h.body)}</p>` : '') + (open && why ? `<p class="wf-why">${C.esc(why)}</p>` : '');
+    const why = h.reason || h.error || (h.status === 'holdout' ? 'Held back on purpose so you can measure what the messages add.' : '');
+    const extra = (h.body ? `<p class="${open ? '' : 'is-clamp'}">${C.esc(h.body)}</p>` : !open && h.reason ? `<p class="is-clamp">${C.esc(h.reason)}</p>` : '')
+      + (open ? timeline(h) + (why ? `<p class="wf-why">${C.esc(why)}</p>` : '') + (h.fix ? `<p class="wf-fix"><b>How to fix</b> ${C.esc(h.fix)}</p>` : '')
+        + (h.canRetry && !ro() ? `<p><button type="button" class="btn small" data-wf="retry" data-id="${C.esc(h.id)}" ${W.busy ? 'disabled' : ''}>${W.busy === 'retry' ? 'Sending…' : 'Retry'}</button></p>` : '') : '');
     return `<tr class="wf-r ${open ? 'is-open' : ''} ${extra ? 'has-x' : ''}" data-wf="row" data-id="${C.esc(h.id)}" tabindex="0">
       <td data-l="When">${C.esc(fmt(h.at))}</td>
       <td data-l="Customer">${h.email ? `<button type="button" class="wf-who" data-see-lead="${C.esc(h.email)}">${C.esc(h.name || 'Customer')}</button>` : '<span class="faint">Test</span>'}${h.ref ? `<small>${C.esc(h.ref)}</small>` : ''}</td>
@@ -506,9 +544,12 @@ function onClick(e) {
   if (a === 'fg') { W.group = t.dataset.v; W.shown = 25; C.rerender(); return; }
   if (a === 'fs') { W.status = t.dataset.v; W.shown = 25; C.rerender(); return; }
   if (a === 'more') { W.shown += 25; C.rerender(); return; }
+  if (a === 'attn-all') { W.attnAll = !W.attnAll; C.rerender(); return; }
   if (a === 'row') { if (e.target.closest('[data-see-lead]')) return; W.open = W.open === t.dataset.id ? '' : t.dataset.id; C.rerender(); return; }
   if (a === 'chip') { insertChip(t.dataset.v); return; }
   if (ro() || !d) return;
+  if (a === 'dismiss') return void act('dismiss', () => C.api('/api/portal/workflows/dismiss', { method: 'POST', body: JSON.stringify({ id: t.dataset.id }), json: true }));
+  if (a === 'retry') return void act('retry', async () => { const r = await C.api('/api/portal/workflows/retry', { method: 'POST', body: JSON.stringify({ id: t.dataset.id }), json: true }); W.flash = { kind: 'good', text: 'Sent again. It shows in the history below.' }; return r; });
   if (a === 'master') return void act('master', () => put({ on: !d.automation.on }));
   if (a === 'chan') {
     if (t.dataset.v === 'quo' && !d.quo.ready) { W.flash = { kind: 'bad', text: d.quo.connected ? 'Pick your Quo number first.' : 'Connect Quo first: paste your Quo API key below.' }; C.rerender(); C.app.querySelector('#wf-quo')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }

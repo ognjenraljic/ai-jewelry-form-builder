@@ -2,7 +2,7 @@
 // Pamti kontakte, tagove, bilješke i opportunity-je; GET /_state vraća sve što je stiglo. Token mora biti "pit-...".
 import { createServer } from 'node:http';
 const port = Number(process.argv[2]) || 8897;
-const S = { contacts: {}, opportunities: {}, calls: [], appointments: {}, messages: [], fields: [], tagLog: [], workflows: [] };
+const S = { contacts: {}, opportunities: {}, calls: [], appointments: {}, messages: [], fields: [], tagLog: [], workflows: [], convMsgs: [] };
 let seq = 0;
 const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
 createServer(async (req, res) => {
@@ -16,12 +16,29 @@ createServer(async (req, res) => {
   // Workflowi za tab Workflows: POST /_wf { name, status } dodaje ili mijenja; /_wf_fail?code=403 vraća grešku za listu.
   if (req.method === 'POST' && url.pathname === '/_wf') { const w = S.workflows.find((x) => x.name === body.name); if (w) Object.assign(w, body); else S.workflows.push({ id: `wf${++seq}`, status: 'draft', ...body }); return send(res, 200, { workflows: S.workflows }); }
   if (url.pathname === '/_wf_fail') { S.wfFail = Number(url.searchParams.get('code')) || 0; return send(res, 200, { wfFail: S.wfFail }); }
+  // Razgovori kontakta (29.11.2026): POST /_msg { contactId, messageType: 'TYPE_SMS' | 'TYPE_EMAIL', status, error?, dateAdded? (ms), direction? } dodaje poruku;
+  // POST /_msgstatus { id, status, error? } mijenja status; /_conv_fail?code=403 vraća grešku bez dozvole; /_conv_fail?flat=1 vraća oblik iz dokumentacije (bez ugniježđenog "messages").
+  if (req.method === 'POST' && url.pathname === '/_msg') { const m = { id: `cm${++seq}`, conversationId: `conv_${body.contactId}`, locationId: 'LOC1234567890ab', direction: 'outbound', dateAdded: new Date(body.dateAdded || Date.now()).toISOString(), ...body, dateAdded: new Date(body.dateAdded || Date.now()).toISOString() }; S.convMsgs.push(m); return send(res, 200, m); }
+  if (req.method === 'POST' && url.pathname === '/_msgstatus') { const m = S.convMsgs.find((x) => x.id === body.id); if (!m) return send(res, 404, { message: 'no such message' }); Object.assign(m, { status: body.status, ...(body.error != null ? { error: body.error } : {}) }); return send(res, 200, m); }
+  if (url.pathname === '/_conv_fail') { S.convFail = Number(url.searchParams.get('code')) || 0; S.convFlat = url.searchParams.get('flat') === '1'; return send(res, 200, { convFail: S.convFail, convFlat: S.convFlat }); }
   S.calls.push({ method: req.method, path: url.pathname, version: req.headers.version });
   if (!/^Bearer pit-/.test(req.headers.authorization || '')) return send(res, 401, { message: 'Invalid token' });
   // Kalendari i poruke (25.11.2026) idu na 2021-04-15, kao pravi GHL.
   const calPath = /^\/(calendars|conversations)\//.test(url.pathname);
   if (req.headers.version !== (calPath ? '2021-04-15' : '2021-07-28')) return send(res, 400, { message: 'version header was not found' });
   let m;
+  if (req.method === 'GET' && url.pathname === '/conversations/search') {
+    if (S.convFail) return send(res, S.convFail, { statusCode: S.convFail, message: 'The token is not authorized for this scope.' });
+    const cid = url.searchParams.get('contactId');
+    const has = S.convMsgs.some((x) => x.contactId === cid);
+    return send(res, 200, { conversations: has ? [{ id: `conv_${cid}`, contactId: cid, locationId: url.searchParams.get('locationId'), lastMessageDate: Date.now() }] : [], total: has ? 1 : 0 });
+  }
+  if (req.method === 'GET' && (m = url.pathname.match(/^\/conversations\/([^/]+)\/messages$/))) {
+    if (S.convFail) return send(res, S.convFail, { statusCode: S.convFail, message: 'The token is not authorized for this scope.' });
+    const list = S.convMsgs.filter((x) => x.conversationId === m[1]).sort((a, b) => Date.parse(b.dateAdded) - Date.parse(a.dateAdded));
+    const page = { lastMessageId: list.at(-1)?.id || '', nextPage: false, messages: list };
+    return send(res, 200, S.convFlat ? page : { messages: page, traceId: 't' });
+  }
   if (req.method === 'GET' && url.pathname === '/workflows/') return S.wfFail ? send(res, S.wfFail, { message: 'The token is not authorized for this scope.' }) : send(res, 200, { workflows: S.workflows });
   if (req.method === 'GET' && url.pathname === '/calendars/') return send(res, 200, { calendars: [{ id: 'calOnline01', name: 'Online consultation', slotDuration: 10, isActive: true }, { id: 'calVisit001', name: 'Studio visit', slotDuration: 30, isActive: true }] });
   if (req.method === 'GET' && (m = url.pathname.match(/^\/calendars\/([^/]+)\/free-slots$/))) {

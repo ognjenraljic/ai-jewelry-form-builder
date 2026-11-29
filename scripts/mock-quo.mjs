@@ -28,6 +28,19 @@ createServer(async (req, res) => {
     const r = await fetch(body.url, { method: 'POST', headers: { 'content-type': 'application/json', 'webhook-id': id, 'webhook-timestamp': ts, 'webhook-signature': `v1,${sig}` }, body: text });
     return send(res, 200, { status: r.status, body: await r.json().catch(() => ({})) });
   }
+  // Neisporučena poruka (message.failed / message.undelivered) sa kodom operatera: { url, webhookId, messageId, type?, errorCode? }; kod 30006 = fiksni broj, 30007 = spam filter, bez koda = nepoznato.
+  if (req.method === 'POST' && url.pathname === '/_emit_failed') {
+    const w = S.webhooks[body.webhookId];
+    const type = body.type || 'message.undelivered';
+    const text = JSON.stringify({ id: `EV${++seq}`, object: 'event', type, data: { resource: { id: body.messageId, direction: 'outgoing', status: type === 'message.failed' ? 'failed' : 'undelivered', errorCode: body.errorCode ?? null }, context: { phoneNumberId: 'PNmain00001' } } });
+    const id = `msg_${++seq}`;
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = createHmac('sha256', Buffer.from((w?.key || '').replace(/^whsec_/, ''), 'base64')).update(`${id}.${ts}.${text}`).digest('base64');
+    const r = await fetch(body.url, { method: 'POST', headers: { 'content-type': 'application/json', 'webhook-id': id, 'webhook-timestamp': ts, 'webhook-signature': `v1,${sig}` }, body: text });
+    return send(res, 200, { status: r.status, body: await r.json().catch(() => ({})) });
+  }
+  // Slanje pada za sve brojeve dok je uključeno (A2P nije odobren): { on: true }
+  if (req.method === 'POST' && url.pathname === '/_fail_send') { S.failSend = !!body?.on; return send(res, 200, { failSend: S.failSend }); }
   if (req.method === 'POST' && url.pathname === '/_failwebhook') { S.failWebhook = !!body?.on; return send(res, 200, { failWebhook: S.failWebhook }); }
   S.calls.push({ method: req.method, path: url.pathname, auth: req.headers.authorization || '', version: req.headers['quo-api-version'] || '' });
   // Ključ je sirov (bez Bearer) i u ovom lažnom serveru mora počinjati sa "quo-".
@@ -38,6 +51,7 @@ createServer(async (req, res) => {
     if (!body || typeof body.content !== 'string' || !body.content || body.content.length > 1600 || !Array.isArray(body.to) || body.to.length !== 1 || !/^\+[1-9]\d{7,14}$/.test(body.to[0]) || !body.from) {
       return send(res, 400, { message: 'Invalid request', code: '0200400', status: 400 });
     }
+    if (S.failSend) return send(res, 400, { message: 'A2P Registration Not Approved', code: '0206400', status: 400 });
     if (body.to[0].endsWith('0000')) return send(res, 400, { message: 'User Opted Out', code: '0201400', status: 400 });
     if (body.to[0].endsWith('9999')) return send(res, 400, { message: 'A2P Registration Not Approved', code: '0206400', status: 400 });
     const msg = { id: `AC${++seq}`, from: body.from, to: body.to, content: body.content, status: 'queued', createdAt: new Date().toISOString() };

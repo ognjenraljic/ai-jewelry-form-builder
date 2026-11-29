@@ -1297,7 +1297,8 @@ const hasDraftOnboarding = () => P.me.onboarding?.status === 'draft';
 function portalTabs() {
   const unseen = P.bookings?.unseen || 0;
   const nUnseen = P.tab === 'notifications' ? 0 : P.notif?.unseen || 0;
-  const tabs = [['leads', 'Leads'], ['forms', 'Forms'], ['pricing', 'Pricing'], ['bookings', `Bookings${unseen ? ` <span class="tab-badge" aria-label="${unseen} new">${unseen}</span>` : ''}`], ['stats', 'Stats'], ['metals', 'Metal movement'], ['notifications', `Notifications${nUnseen ? ` <span class="tab-badge nbadge" aria-label="${nUnseen} new">${nUnseen > 99 ? '99+' : nUnseen}</span>` : ''}`], ['workflows', 'Workflows'], ...(P.me.pageAssistant ? [['chatbot', 'AI chatbot']] : []), ...(P.onboardingFlow && hasDraftOnboarding() ? [['onboarding', 'Store setup']] : [])];
+  const nAttn = Number(P.notif?.attention) || 0;
+  const tabs = [['leads', 'Leads'], ['forms', 'Forms'], ['pricing', 'Pricing'], ['bookings', `Bookings${unseen ? ` <span class="tab-badge" aria-label="${unseen} new">${unseen}</span>` : ''}`], ['stats', 'Stats'], ['metals', 'Metal movement'], ['notifications', `Notifications${nUnseen ? ` <span class="tab-badge nbadge" aria-label="${nUnseen} new">${nUnseen > 99 ? '99+' : nUnseen}</span>` : ''}`], ['workflows', `Workflows${nAttn ? ` <span class="tab-badge nbadge" aria-label="${nAttn} need attention">${nAttn > 99 ? '99+' : nAttn}</span>` : ''}`], ...(P.me.pageAssistant ? [['chatbot', 'AI chatbot']] : []), ...(P.onboardingFlow && hasDraftOnboarding() ? [['onboarding', 'Store setup']] : [])];
   return `<nav class="tabs" aria-label="Client portal">${tabs.map(([key, label]) => `<button class="tab ${P.tab === key ? 'on' : ''}" data-tab="${key}" ${P.tab === key ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>`;
 }
 
@@ -2219,8 +2220,9 @@ document.addEventListener('click', async (e) => {
 async function pollNotif() {
   const before = P.notif?.unseen || 0;
   const top = P.notif?.items?.[0]?.id || 0;
+  const attn = P.notif?.attention || 0;
   await loadNotif();
-  if ((P.notif?.unseen || 0) === before && (P.notif?.items?.[0]?.id || 0) === top) return;
+  if ((P.notif?.unseen || 0) === before && (P.notif?.items?.[0]?.id || 0) === top && (P.notif?.attention || 0) === attn) return;
   const nav = app.querySelector('nav.tabs');
   if (nav) nav.outerHTML = portalTabs();
   if (P.tab === 'notifications') render();
@@ -2242,6 +2244,7 @@ const NT = {
   page_action: ['hot', (x) => `<b>${esc(x.name)}</b> ${x.meta.action === 'appointment' ? 'asked for an appointment' : 'wants to reserve with a deposit'}${x.meta.option === 'fit' ? ' · Option 2' : x.meta.option === 'picked' ? ' · Option 1' : ''}`],
   quote_awaiting: ['hot', (x) => `<b>${esc(x.name)}</b>'s quote is ready and waits for your OK. Open the lead and tap Approve &amp; send.`],
   quote_reminder: ['warn', (x) => `<b>${esc(x.name)}</b> has been waiting 2 hours for their quote. Approve &amp; send it.`],
+  msg_failed: ['warn', (x) => `${esc(x.meta.what || 'Message')} to <b>${esc(x.name)}</b> ${esc(x.meta.verb || 'was not delivered')}${x.meta.why ? `: ${esc(x.meta.why)}` : ''}. Open Workflows to see what to do.`],
   quote_text_failed: ['warn', (x) => `The quote text to <b>${esc(x.name)}</b> was <b>not delivered</b> by the carrier. Call them or check your Quo A2P registration.`],
   auto_sent: ['mail', (x) => `First message emailed to <b>${esc(x.name)}</b> automatically`],
   appointment_booked: ['hot', (x) => `<b>${esc(x.name)}</b> ${x.meta.moved ? 'moved their' : 'booked an'} ${x.meta.kind === 'online' ? 'online consultation' : 'studio visit'}${x.meta.start ? ` for ${esc(apptWhen(x.meta.start))}` : ''}`],
@@ -2263,6 +2266,7 @@ const NT = {
 // svaka svojom bojom (narandžasto metal, plavo leadovi...), i ostala aktivnost (posjete, chatbot, mejlovi).
 const NT_GROUPS = [
   ['leads', 'Leads', ['created', 'refresh_requested', 'chat_question', 'quote_awaiting', 'quote_reminder', 'quote_text_failed'], '#5aa9ff'],
+  ['messages', 'Messages', ['msg_failed'], '#ef6a6a'],
   ['metals', 'Metal movement', ['metal_move'], '#f0a23b'],
   ['visit', 'Store appointments', ['appointment_booked', 'appointment_cancelled', 'appointment_unmarked', 'appointment_status'], '#b38cff'],
   ['online', 'Online appointments', [], '#35d0c4'],

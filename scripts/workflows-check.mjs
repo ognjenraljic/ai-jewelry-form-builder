@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { localHour, DEFAULT_TEMPLATES, EVENTS, STEP_CONTENT, renderTemplate, autoSettings, offerEvents } from '../src/automations.js';
 import { toE164, maskPhone, quoSignature, verifyQuoSignature } from '../src/quo.js';
+import { carrierReason, normStatus, pickDelivery, messagesOf, mergeDelivery, fixFor, shortWhy, quoErrorCode } from '../src/delivery.js';
 import { offerTimeline } from '../src/offer.js';
 import { SUGGESTED_PRICING } from '../public/pricing.js';
 
@@ -502,6 +503,244 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   await sleep(1500);
   const g4 = await leadRow(G, G4.id);
   ok(!g4.autoSentAt, 'autoSendFirst ne šalje stari mejl kad je Automations uključen i quote_ready aktivan');
+}
+
+// ---------- 10. Zdravlje isporuke (29.11.2026): natpisi, isporuka u GHL-u, no-ack, Quo razlog, Needs attention, Retry ----------
+{
+  // Čiste funkcije
+  ok(carrierReason('30006') === 'That is a landline, which cannot receive texts.' && /switched off/.test(carrierReason('30003')) && /unknown or no longer active/.test(carrierReason('30005')) && /spam/.test(carrierReason('30007')) && /unsubscribed/.test(carrierReason('21610')) && /unknown carrier error/.test(carrierReason('30008')), 'Quo kodovi 30003, 30005, 30006, 30007, 30008, 21610 imaju ljudski tekst');
+  ok(carrierReason('31999') === 'The carrier did not deliver this text (code 31999).' && carrierReason(null) === 'The carrier did not deliver this text.' && quoErrorCode({ errorCode: '30006' }, {}) === '30006' && quoErrorCode({}, {}) === '', 'Quo: nepoznat kod se pokazuje, bez koda opšta poruka');
+  ok(normStatus('read').final && !normStatus('read').bad && normStatus('undelivered').bad && normStatus('bounced').bad && normStatus('queued').final === false && normStatus('weird-new-status').status === 'unknown' && normStatus(undefined).status === 'unknown', 'GHL status: konačni, loši i nepoznat ("unknown", bez pada)');
+  const t0 = Date.parse('2026-11-29T13:52:00Z');
+  const m1 = [{ direction: 'outbound', messageType: 'TYPE_SMS', status: 'failed', dateAdded: new Date(t0 + 5000).toISOString(), error: 'No registered number' }, { direction: 'outbound', messageType: 'TYPE_EMAIL', status: 'delivered', dateAdded: new Date(t0 + 20000).toISOString() },
+    { direction: 'inbound', messageType: 'TYPE_SMS', status: 'delivered', dateAdded: new Date(t0 + 9000).toISOString() }, { direction: 'outbound', messageType: 'TYPE_CALL', status: 'completed', dateAdded: new Date(t0 + 9000).toISOString() },
+    { direction: 'outbound', messageType: 'TYPE_SMS', status: 'delivered', dateAdded: new Date(t0 - 3600_000).toISOString() }, null, 'x', {}];
+  const pd = pickDelivery(m1, t0 - 60_000, t0 + 30 * 60_000);
+  ok(pd.sms?.status === 'failed' && pd.sms.bad && pd.sms.error === 'No registered number' && pd.email?.status === 'delivered' && Object.keys(pd).length === 2, 'pickDelivery: odlazni SMS i Email iz prozora, ulazni, pozivi, stari i smeće se ignorišu');
+  ok(messagesOf({ messages: { messages: [1, 2] } }).length === 2 && messagesOf({ messages: [1] }).length === 1 && messagesOf(null).length === 0 && messagesOf({ messages: 'x' }).length === 0, 'GHL poruke: ugniježđen i ravan oblik odgovora, smeće = prazno');
+  ok(mergeDelivery(null, { email: pd.email }, t0 + 5 * 60_000, t0).final === false && mergeDelivery(null, pd, t0 + 5 * 60_000, t0).final === true && mergeDelivery(null, { email: pd.email }, t0 + 31 * 60_000, t0).final === true && mergeDelivery(null, {}, t0 + 31 * 60_000, t0).none === true && mergeDelivery({ tries: 2 }, pd, t0 + 5 * 60_000, t0).tries === 3, 'mergeDelivery: konačno kad su obje vrste ili prošlo 30 min, prazno poslije 30 min, brojač pokušaja');
+  ok(/Trust Center/.test(fixFor('failed', 'Quo says your A2P registration is not approved yet.')) && /Billing/.test(fixFor('failed', 'Your Quo credits ran out.')) && /call the customer/i.test(fixFor('carrier', carrierReason('30006'))) && /switch texts to Quo/.test(fixFor('ghl_sms', '')) && shortWhy('30006') === 'landline', 'fixFor: A2P, krediti, fiksni broj, GHL bez broja');
+
+  const GHL_BODY = { token: 'pit-local-test-token-1234567890', locationId: 'LOC1234567890ab', enabled: true };
+  const connectGhl = async (co) => { await fetch(`${BASE}/api/portal/ghl`, { method: 'PUT', headers: co.C, body: JSON.stringify({ ...GHL_BODY, hook: 'create' }) }).then(j); return fetch(`${BASE}/api/portal/ghl/fields`, { method: 'POST', headers: co.C, body: '{}' }).then(j); };
+  const leadsOf = async (co) => (await fetch(`${BASE}/api/portal/leads`, { headers: co.C }).then(j)).body.leads;
+  const waitPicked = async (co, id) => { for (let i = 0; i < 20; i++) { const l = (await leadsOf(co)).find((x) => x.id === id); if (l?.quotes?.picked?.msg) return l; await sleep(500); } return null; };
+  const sendQ = (co, id, C = co.C) => fetch(`${BASE}/api/portal/leads/${id}/send-quote`, { method: 'POST', headers: C, body: '{}' }).then(j);
+  const wfAt = (co, at, C = co.C) => fetch(`${BASE}/api/portal/workflows${at ? `?at=${Math.round(at)}` : ''}`, { headers: C }).then(j).then((x) => x.body);
+  const hd = (co, path, body, C = co.C) => fetch(`${BASE}/api/portal/workflows/${path}`, { method: 'POST', headers: C, body: JSON.stringify(body || {}) }).then(j);
+  const contactOf = async (email) => Object.values((await ghl()).contacts).find((c) => c.email === email);
+  const addMsg = (contactId, messageType, status, extra = {}) => fetch(`${GHL}/_msg`, { method: 'POST', body: JSON.stringify({ contactId, messageType, status, ...extra }) }).then(j).then((x) => x.body);
+  const rowOf = (view, id) => view.history.find((h) => h.id === id);
+  const leadRowOf = async (co, id) => (await leadsOf(co)).find((l) => l.id === id);
+  const notifs = async (co) => (await fetch(`${BASE}/api/portal/notifications`, { headers: co.C }).then(j)).body;
+
+  // ---- GHL kanal: natpis "Ran in GHL", stvarna isporuka (SMS failed, mejl delivered) ----
+  const K = await mkClient('QA Health', { gate: true });
+  await connectGhl(K);
+  await K.put({ on: true, holdout: 0 });
+  const hookK = new URL((await K.wf()).body.ghl.hookUrl).pathname;
+  const ackK = (contactId, t) => fetch(`${BASE}${hookK}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ contact_id: contactId, customData: { event: 'jl_ack', tag: t } }) }).then(j);
+  const K1 = await mkLead(K, { name: 'Ava Martinez', phone: '303 555 0401' });
+  await waitPicked(K, K1.id);
+  const sq1 = await sendQ(K, K1.id);
+  const cK1 = await contactOf(K1.email);
+  let vk = await wfAt(K);
+  const h1 = histFor(vk, 'quote_ready').find((h) => h.name === 'Ava Martinez');
+  ok(sq1.status === 200 && h1?.status === 'sent' && h1.show.text === 'Sent to GHL' && h1.show.key === 'sent' && !JSON.stringify(vk.history).includes('Delivered by GHL'), `istorija: poslat tag bez ack-a kaže "Sent to GHL" (${h1?.show?.text})`);
+  await ackK(cK1.id, 'JL Quote Ready');
+  vk = await wfAt(K);
+  const h1b = rowOf(vk, h1.id);
+  ok(h1b.show.text === 'Ran in GHL' && h1b.show.key === 'ran' && h1b.timeline.map((x) => x.label).join('|').startsWith('Approved by you|Tag sent to GHL|GHL workflow ran'), `istorija: sa ack-om "Ran in GHL", ne "Delivered by GHL" (${h1b.show.text}; ${h1b.timeline.map((x) => x.label).join(' > ')})`);
+  // GHL razgovor: SMS pao (nema registrovanog broja), mejl stigao
+  const sentAt1 = h1.at;
+  await addMsg(cK1.id, 'TYPE_SMS', 'failed', { dateAdded: sentAt1 + 8000, error: 'No registered phone number' });
+  await addMsg(cK1.id, 'TYPE_EMAIL', 'delivered', { dateAdded: sentAt1 + 15000 });
+  const swAt = (t) => sweep(t);
+  await swAt(sentAt1 + 60_000); // premlado: prva provjera tek poslije 3 min
+  ok(!rowOf(await wfAt(K), h1.id).delivery.sms, 'isporuka: ne provjerava se prije 3 min poslije slanja');
+  await swAt(sentAt1 + 5 * 60_000);
+  vk = await wfAt(K, sentAt1 + 5 * 60_000);
+  const h1c = rowOf(vk, h1.id);
+  ok(h1c.delivery.sms?.status === 'failed' && h1c.delivery.sms.error === 'No registered phone number' && h1c.delivery.email?.status === 'delivered', `isporuka: SMS failed i mejl delivered upisani (${JSON.stringify(h1c.delivery)})`);
+  ok(h1c.show.text === 'Text failed' && h1c.show.key === 'failed' && /Email delivered/.test(h1c.timeline.map((x) => x.label).join('|')) && /Text failed: No registered phone number/.test(h1c.timeline.map((x) => x.label).join('|')) && /GHL workflow ran/.test(h1c.timeline.map((x) => x.label).join('|')), `istorija: "Text failed", vremenska linija sa mejlom, tekstom i workflowom (${h1c.timeline.map((x) => x.label).join(' > ')})`);
+  const ai = vk.attention.find((x) => x.id === h1.id);
+  ok(ai?.kind === 'ghl_bad' && /No registered phone number/.test(ai.reason) && /switch texts to Quo/.test(ai.fix) && ai.canRetry === false && ai.email === K1.email, `Needs attention: GHL isporuka pala, razlog i "How to fix" (${ai?.kind} ${ai?.fix})`);
+  const nm = (await notifs(K)).items.filter((x) => x.type === 'msg_failed' && x.name === 'Ava Martinez');
+  ok(nm.length === 1 && nm[0].meta.what === 'Text' && nm[0].meta.verb === 'was not delivered' && /No registered phone number/.test(nm[0].meta.why), `obavještenje: GHL tekst nije isporučen, jednom (${nm.length} ${JSON.stringify(nm[0]?.meta)})`);
+  await swAt(sentAt1 + 40 * 60_000);
+  ok((await notifs(K)).items.filter((x) => x.type === 'msg_failed' && x.name === 'Ava Martinez').length === 1, 'obavještenje: i poslije ponovnog kruga samo jedno');
+  // Retry se odbija za isporuku koja je pala unutar GHL-a, a notifikacija ima broj
+  r = await hd(K, 'retry', { id: h1.id });
+  ok(r.status === 409 && /Only a message that failed to send/.test(r.body.error), `retry: red poslat u GHL (isporuka pala unutra) odbijen (${r.status} ${r.body.error})`);
+  ok(typeof (await notifs(K)).attention === 'number' && (await notifs(K)).attention >= 1, 'notifikacije nose broj za oznaku na tabu Workflows');
+
+  // Drugi lead: SMS pending pa delivered, mejl delivered: provjera se ponavlja dok nije konačno
+  const K2 = await mkLead(K, { name: 'Ben Both', phone: '303 555 0402' });
+  await waitPicked(K, K2.id);
+  await sendQ(K, K2.id);
+  const cK2 = await contactOf(K2.email);
+  const h2 = histFor(await wfAt(K), 'quote_ready').find((h) => h.name === 'Ben Both');
+  const sms2 = await addMsg(cK2.id, 'TYPE_SMS', 'sent', { dateAdded: h2.at + 4000 });
+  await addMsg(cK2.id, 'TYPE_EMAIL', 'delivered', { dateAdded: h2.at + 6000 });
+  await swAt(h2.at + 4 * 60_000);
+  let h2b = rowOf(await wfAt(K, h2.at + 4 * 60_000), h2.id);
+  ok(h2b.delivery.sms?.status === 'sent' && h2b.delivery.email?.status === 'delivered' && h2b.show.text === 'Email delivered', `isporuka: SMS još "sent" nije konačan, pokazuje se samo mejl (${h2b.show.text})`);
+  await fetch(`${GHL}/_msgstatus`, { method: 'POST', body: JSON.stringify({ id: sms2.id, status: 'delivered' }) });
+  await swAt(h2.at + 4 * 60_000 + 60_000); // prerano za novu provjeru (4 min)
+  ok(rowOf(await wfAt(K, h2.at + 6 * 60_000), h2.id).delivery.sms.status === 'sent', 'isporuka: nova provjera tek poslije 4 min');
+  await swAt(h2.at + 10 * 60_000);
+  h2b = rowOf(await wfAt(K, h2.at + 10 * 60_000), h2.id);
+  ok(h2b.delivery.sms.status === 'delivered' && h2b.show.text === 'Delivered' && h2b.show.key === 'delivered', `isporuka: kad se status promijeni u delivered, natpis je "Delivered" (${h2b.show.text})`);
+  ok(!(await wfAt(K, h2.at + 10 * 60_000)).attention.some((x) => x.id === h2.id), 'Needs attention: isporučena poruka nije stavka');
+  // Nepoznat status ne ruši ništa
+  const K3 = await mkLead(K, { name: 'Cy Unknown', phone: '303 555 0403' });
+  await waitPicked(K, K3.id);
+  await sendQ(K, K3.id);
+  const cK3 = await contactOf(K3.email);
+  const h3 = histFor(await wfAt(K), 'quote_ready').find((h) => h.name === 'Cy Unknown');
+  await addMsg(cK3.id, 'TYPE_SMS', 'some_future_status', { dateAdded: h3.at + 3000 });
+  await swAt(h3.at + 5 * 60_000);
+  const h3b = rowOf(await wfAt(K, h3.at + 5 * 60_000), h3.id);
+  ok(h3b.delivery.sms?.status === 'unknown' && h3b.status === 'sent', 'nepoznat GHL status = "unknown", bez pada');
+  // Ravan oblik odgovora iz dokumentacije se isto čita
+  await fetch(`${GHL}/_conv_fail?flat=1`);
+  const K3b = await mkLead(K, { name: 'Di Flat', phone: '303 555 0404' });
+  await waitPicked(K, K3b.id);
+  await sendQ(K, K3b.id);
+  const cK3b = await contactOf(K3b.email);
+  const h3c = histFor(await wfAt(K), 'quote_ready').find((h) => h.name === 'Di Flat');
+  await addMsg(cK3b.id, 'TYPE_EMAIL', 'bounced', { dateAdded: h3c.at + 3000, meta: { email: { bounceReason: 'Mailbox does not exist' } } });
+  await swAt(h3c.at + 5 * 60_000);
+  const h3d = rowOf(await wfAt(K, h3c.at + 5 * 60_000), h3c.id);
+  ok(h3d.delivery.email?.status === 'bounced' && h3d.show.text === 'Email bounced' && /Mailbox does not exist/.test(h3d.delivery.email.error), `isporuka: ravan oblik odgovora, mejl bounced sa razlogom (${h3d.show.text} ${h3d.delivery.email?.error})`);
+  await fetch(`${GHL}/_conv_fail?flat=0`);
+
+  // ---- Nema potvrde GHL-a (no-ack) ----
+  const K5 = await mkLead(K, { name: 'Eve NoAck', phone: '303 555 0405' });
+  await waitPicked(K, K5.id);
+  await sendQ(K, K5.id);
+  const h5 = histFor(await wfAt(K), 'quote_ready').find((h) => h.name === 'Eve NoAck');
+  const late = h5.at + 16 * 60_000;
+  let vk5 = await wfAt(K, h5.at + 10 * 60_000);
+  ok(rowOf(vk5, h5.id).show.text === 'Sent to GHL' && !vk5.attention.some((x) => x.id === h5.id), 'no-ack: prije 15 min je samo "Sent to GHL", nije stavka');
+  vk5 = await wfAt(K, late);
+  const r5 = rowOf(vk5, h5.id);
+  const a5 = vk5.attention.find((x) => x.id === h5.id);
+  ok(r5.show.text === 'No confirmation' || r5.show.text === 'No confirmation from GHL', `no-ack: red poslije 15 min "${r5.show.text}", status reda ostaje sent (${r5.status})`);
+  ok(r5.status === 'sent' && a5?.kind === 'noack' && /did not report that the workflow ran/.test(a5.reason) && /named exactly "jl quote ready"/.test(a5.fix) && /Allow re-entry/.test(a5.fix) && /webhook step/.test(a5.fix), `no-ack: stavka u Needs attention sa objašnjenjem (${a5?.reason} ${a5?.fix})`);
+  ok(stepOf(vk5, 'quote_ready').state === 'error' && /No confirmation from GHL/.test(stepOf(vk5, 'quote_ready').hint), `no-ack: korak koji je ranije radio dobija "error" (${stepOf(vk5, 'quote_ready').state})`);
+  await swAt(late);
+  await swAt(late + 6 * 60_000);
+  const nn = (await notifs(K)).items.filter((x) => x.type === 'msg_failed' && x.name === 'Eve NoAck');
+  ok(nn.length === 1 && nn[0].meta.verb === 'could not be confirmed', `obavještenje: no-ack jednom (${nn.length})`);
+
+  // ---- Odbacivanje (Dismiss) ----
+  r = await hd(K, 'dismiss', { id: h5.id });
+  ok(r.status === 200 && !r.body.attention.some((x) => x.id === h5.id) && r.body.automation.dismissed.includes(h5.id), 'Dismiss: stavka nestaje, id upisan u automation.dismissed');
+  await K.put({ holdout: 0, reviewDays: 3 });
+  ok((await wfAt(K, late)).automation.dismissed.includes(h5.id) && !(await wfAt(K, late)).attention.some((x) => x.id === h5.id), 'Dismiss: preživi izmjenu drugih podešavanja');
+  ok((await hd(K, 'dismiss', {})).status === 400 && (await hd(K, 'nope', { id: 'x' })).status === 404, 'Dismiss: bez id-a 400, nepoznata putanja 404');
+
+  // ---- Bez dozvola za razgovore (403) ----
+  const N = await mkClient('QA NoScope', { gate: true });
+  await connectGhl(N);
+  await N.put({ on: true, holdout: 0 });
+  const N1 = await mkLead(N, { name: 'Ned Scope', phone: '303 555 0411' });
+  await waitPicked(N, N1.id);
+  await sendQ(N, N1.id);
+  const hn = histFor(await wfAt(N), 'quote_ready')[0];
+  await fetch(`${GHL}/_conv_fail?code=403`);
+  const sw403 = await swAt(hn.at + 5 * 60_000);
+  await fetch(`${GHL}/_conv_fail?code=0`);
+  let vn = await wfAt(N, hn.at + 5 * 60_000);
+  const cd = cn(vn, 'delivery');
+  ok(sw403.status === 200 && cd?.state === 'warn' && /View Conversations and View Conversation Messages scopes/.test(cd.detail) && /to see whether GoHighLevel texts and emails were delivered/.test(cd.detail), `bez dozvola: sweep ne pada, Connections kaže koje scope-ove dodati (${cd?.state} ${cd?.detail?.slice(0, 60)})`);
+  ok(vn.attention.some((x) => x.kind === 'scope' && x.id === 'scope:ghl' && /View Conversations/.test(x.fix)) && histFor(vn, 'quote_ready')[0].delivery.sms === null, 'bez dozvola: stavka "scope" u Needs attention, red bez isporuke');
+  const convCalls = async () => (await ghl()).calls.filter((c) => c.path.startsWith('/conversations/')).length;
+  const c0 = await convCalls();
+  await swAt(hn.at + 20 * 60_000);
+  ok((await convCalls()) === c0, 'bez dozvola: provjera se ne ponavlja za tog klijenta (keš 1 h)');
+  await swAt(hn.at + 75 * 60_000);
+  vn = await wfAt(N, hn.at + 75 * 60_000);
+  ok((await convCalls()) > c0 && cn(vn, 'delivery')?.state === 'ok' && !vn.attention.some((x) => x.kind === 'scope'), 'bez dozvola: poslije sat vremena nova provjera, dozvola dodana = "ok" i stavka nestaje');
+  ok(vn.attention.every((x) => x.kind !== 'ghl_bad') && !histFor(vn, 'quote_ready')[0].delivery.sms && histFor(vn, 'quote_ready')[0].delivery.none, 'prazan razgovor poslije 30 min: "No text or email found", nije greška');
+  ok(histFor(vn, 'quote_ready')[0].timeline.some((x) => x.label === 'No text or email found in GoHighLevel'), 'prazan razgovor: vremenska linija kaže "No text or email found in GoHighLevel"');
+
+  // ---- Quo: razlog neisporuke, Retry ----
+  const Z = await mkClient('QA QuoHealth', { gate: true });
+  await connectGhl(Z);
+  await Z.post('connect', { key: `quo-test-key-z${tag}` });
+  await Z.post('number', { id: 'PNmain00001' });
+  await Z.put({ texts: 'quo', on: true, holdout: 0, sender: 'Enrique' });
+  const vZ = (await Z.wf()).body;
+  const whZ = Object.values((await quo()).webhooks).find((w) => w.url.endsWith(new URL(vZ.quo.webhookUrl).pathname));
+  const failedEv = (messageId, errorCode, type = 'message.undelivered') => fetch(`${QUO}/_emit_failed`, { method: 'POST', body: JSON.stringify({ url: `${BASE}${new URL(vZ.quo.webhookUrl).pathname}`, webhookId: whZ.id, messageId, errorCode, type }) }).then(j).then((x) => x.body);
+  const Z1 = await mkLead(Z, { name: 'Zed Landline', phone: '303 555 0421' });
+  await waitPicked(Z, Z1.id);
+  await sendQ(Z, Z1.id);
+  const mz = (await quo()).messages.findLast((m) => m.to[0] === '+13035550421');
+  ok((await failedEv(mz.id, '30006')).status === 200, 'Quo webhook: undelivered sa kodom 30006 prihvaćen');
+  const vz = await wfAt(Z);
+  const hz = histFor(vz, 'quote_ready').find((h) => h.name === 'Zed Landline');
+  ok(hz.status === 'failed' && /landline/.test(hz.error) && hz.show.text === 'Text failed' && hz.delivery.sms.status === 'undelivered' && hz.canRetry === false, `Quo undelivered 30006: razlog "landline", natpis "Text failed", bez Retry (${hz.error})`);
+  const az = vz.attention.find((x) => x.id === hz.id);
+  ok(az?.kind === 'failed' && /landline/.test(az.reason) && /call the customer/i.test(az.fix) && !az.canRetry, `Needs attention: Quo neisporuka sa "How to fix" (${az?.fix})`);
+  ok(hz.timeline.map((x) => x.label).join('|').includes('Sent from Quo') && /Not delivered: That is a landline/.test(hz.timeline.map((x) => x.label).join('|')), `vremenska linija Quo: poslato pa neisporučeno sa razlogom (${hz.timeline.map((x) => x.label).join(' > ')})`);
+  ok((await leadRowOf(Z, Z1.id)).quoteSend.sent.textFailed.includes('landline'), 'kartica leada: textFailed nosi razlog (landline)');
+  ok((await hd(Z, 'retry', { id: hz.id })).status === 409, 'retry: neisporuka kod operatera (nije stigla do kupca) se ne ponavlja');
+  const Z2 = await mkLead(Z, { name: 'Zoe Spam', phone: '303 555 0422' });
+  await waitPicked(Z, Z2.id);
+  await sendQ(Z, Z2.id);
+  const mz2 = (await quo()).messages.findLast((m) => m.to[0] === '+13035550422');
+  await failedEv(mz2.id, '30007', 'message.failed');
+  const hz2 = histFor(await wfAt(Z), 'quote_ready').find((h) => h.name === 'Zoe Spam');
+  ok(/spam/.test(hz2.error) && hz2.delivery.sms.status === 'failed', 'Quo message.failed sa kodom 30007: razlog spam filter');
+  const Z3 = await mkLead(Z, { name: 'Zack NoCode', phone: '303 555 0423' });
+  await waitPicked(Z, Z3.id);
+  await sendQ(Z, Z3.id);
+  await failedEv((await quo()).messages.findLast((m) => m.to[0] === '+13035550423').id, null);
+  ok(histFor(await wfAt(Z), 'quote_ready').find((h) => h.name === 'Zack NoCode').error === 'The carrier did not deliver this text.', 'Quo undelivered bez koda: "The carrier did not deliver this text."');
+  // Slanje pada kod Quo-a (A2P): Retry radi, notifikacija jednom
+  await fetch(`${QUO}/_fail_send`, { method: 'POST', body: JSON.stringify({ on: true }) });
+  const Z4 = await mkLead(Z, { name: 'Zia Retry', phone: '303 555 0424' });
+  await waitPicked(Z, Z4.id);
+  const sqf = await sendQ(Z, Z4.id);
+  ok(sqf.status === 502, `Quo odbija slanje (A2P): 502 (${sqf.status} ${sqf.body.error})`);
+  const hf = histFor(await wfAt(Z), 'quote_ready').find((h) => h.name === 'Zia Retry');
+  ok(hf.status === 'failed' && /A2P/.test(hf.error) && hf.canRetry === true && hf.show.text === 'Failed', `istorija: pad slanja je failed i može Retry (${hf.error})`);
+  const af = (await wfAt(Z)).attention.find((x) => x.id === hf.id);
+  ok(af?.kind === 'failed' && af.canRetry && /Trust Center/.test(af.fix), `Needs attention: pad slanja nosi Retry i "Quo → Settings → Trust Center" (${af?.fix})`);
+  await swAt(Date.now());
+  await swAt(Date.now() + 1000);
+  ok((await notifs(Z)).items.filter((x) => x.type === 'msg_failed' && x.name === 'Zia Retry').length === 1, 'obavještenje: pad slanja jednom po redu');
+  ok((await notifs(Z)).items.some((x) => x.type === 'quote_text_failed' && x.name === 'Zed Landline') && !(await notifs(Z)).items.some((x) => x.type === 'msg_failed' && x.name === 'Zed Landline'), 'obavještenje: Quo neisporuka ponude ostaje na starom (nema duplog)');
+  const rFail = await hd(Z, 'retry', { id: hf.id });
+  ok(rFail.status === 502 && /A2P/.test(rFail.body.error), `retry dok Quo još odbija: greška (${rFail.status})`);
+  await fetch(`${QUO}/_fail_send`, { method: 'POST', body: JSON.stringify({ on: false }) });
+  const nMsgZ = (await quo()).messages.length;
+  const rOk = await hd(Z, 'retry', { id: hf.id });
+  const hf2 = histFor(rOk.body, 'quote_ready').find((h) => h.name === 'Zia Retry' && h.status === 'sent');
+  ok(rOk.status === 200 && (await quo()).messages.length === nMsgZ + 1 && !!hf2 && !rOk.body.attention.some((x) => x.name === 'Zia Retry'), `retry: Quo ovaj put prima, poruka ide, stavka nestaje (${rOk.status} ${rOk.body.error || ''})`);
+  ok((await leadRowOf(Z, Z4.id)).quoteSend.sent?.at > 0, 'retry ponude: lead ima quotes.sent kao poslije Approve & send');
+  ok((await hd(Z, 'retry', { id: hf.id })).status === 409, 'retry: već poslata poruka se ne šalje ponovo');
+  // Preskočen red (bez pristanka, bez GHL-a) se ne ponavlja
+  const Y = await mkClient('QA QuoOnly', { gate: true });
+  await Y.post('connect', { key: `quo-test-key-y${tag}` });
+  await Y.post('number', { id: 'PNmain00001' });
+  await Y.put({ texts: 'quo', on: true, holdout: 0 });
+  const Y1 = await mkLead(Y, { name: 'Yan NoConsent', phone: '303 555 0431', sms: false, mkt: false });
+  await waitPicked(Y, Y1.id);
+  const sqy = await sendQ(Y, Y1.id);
+  const hy = (await wfAt(Y)).history.find((h) => h.status === 'skipped');
+  ok(sqy.status === 400 && hy && hy.canRetry === false && (await hd(Y, 'retry', { id: hy.id })).status === 409, 'retry: skipped (bez pristanka) odbijen');
+  ok((await hd(Y, 'retry', { id: 'nope' })).status === 404 && (await hd(Y, 'retry', {})).status === 404, 'retry: nepoznat red 404');
+  // view-as je samo za čitanje
+  const VAz = { 'x-portal-token': (await fetch(`${BASE}/api/admin/clients/${Z.client.id}/view-as`, { method: 'POST', headers: H }).then(j)).body.token, 'content-type': 'application/json' };
+  ok((await hd(Z, 'retry', { id: hz.id }, VAz)).status === 403 && (await hd(Z, 'dismiss', { id: hz.id }, VAz)).status === 403, 'view-as: retry i dismiss 403');
+  ok((await wfAt(Z, 0, VAz)).attention.length >= 1, 'view-as: Needs attention se vidi (samo čitanje)');
+  const dz = await hd(Z, 'dismiss', { id: hz.id });
+  ok(dz.status === 200 && !dz.body.attention.some((x) => x.id === hz.id), 'Dismiss: Quo stavka nestaje');
+  ok(!JSON.stringify(vk).match(/pit-local|quo-test-key/) && !JSON.stringify(await wfAt(Z)).match(/pit-local|quo-test-key/), 'odgovor ne sadrži tokene ni ključeve');
 }
 
 console.log(`\n${passes} OK, ${fails} FAIL`);
