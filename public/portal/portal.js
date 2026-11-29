@@ -303,7 +303,8 @@ async function quoteSend(key) {
       l.status = r.status;
       leadStore.update(id, { status: r.status, quoteSend: r.quoteSend }, P.counts);
     }
-    api(`/api/portal/leads/${encodeURIComponent(id)}/flow`).then((F) => { l.flow = summaryFromFlow(F); const S = flowOf(id); if (S.open) { S.data = F; } if (P.tab === 'leads') swapFlow(id); }).catch(() => {});
+    flowStale(id);
+    if (!flowOf(id).open) fetchFlow(id);
   } catch (err) { JLUI.alert(err.message); }
   renderCalc(id);
   render();
@@ -321,7 +322,7 @@ function mediaBox(l) {
       cap: `${n > 1 ? `<span class="lm-lbl">${esc(k === 0 ? 'First render' : r.tweak ? `Change ${k}` : `Render ${k + 1}`)}</span>` : ''}${genTime(r.ms, 'Picture made in')}`,
     })),
     ...(l.films || []).map((f) => (f.url ? {
-      html: `<button type="button" class="film-tile" data-film="${esc(f.url)}" data-poster="${esc(last?.url || '')}" aria-label="Play the highlight video of ${esc(l.name)}"><video src="${esc(f.url)}" ${last ? `poster="${esc(last.url)}"` : ''} muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video><span class="film-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span></button><span class="lm-tag">Video</span>`,
+      html: `<button type="button" class="film-tile" data-film="${esc(f.url)}" data-poster="${esc(last?.url || '')}" aria-label="Play the highlight video of ${esc(l.name)}"><video src="${esc(f.url)}" ${last ? `poster="${esc(last.url)}"` : ''} muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>${last ? `<img class="film-poster" src="${esc(last.url)}" alt="" draggable="false" />` : ''}<span class="film-load" aria-hidden="true"></span><span class="film-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span></button><span class="lm-tag">Video</span>`,
       cap: `<span class="film-model ${f.customer ? 'cust' : ''}">${esc(f.label || 'Video')}${f.customer ? ' · customer' : ''}</span>${f.cost != null ? `<span>$${Number(f.cost).toFixed(2)}</span>` : ''}<a href="${esc(f.url)}" download>Download</a>${genTime(f.ms, 'Video made in')}`,
     } : {
       html: `<div class="shot lm-wait">${last ? `<img src="${esc(last.url)}" alt="" width="220" height="220" loading="lazy" draggable="false" />` : ''}<span>Video is being made</span></div><span class="lm-tag">Video</span>`,
@@ -344,6 +345,7 @@ function mediaGo(box, to) {
   box.dataset.i = i;
   P.mi[box.dataset.lm] = i;
   box.querySelector('.lm-track').style.transform = `translateX(-${i * 100}%)`;
+  box.querySelectorAll('.film-tile').forEach(filmStop);
   box.querySelectorAll('.lm-s').forEach((x, k) => x.toggleAttribute('aria-hidden', k !== i));
   box.querySelectorAll('.lm-dot').forEach((x, k) => { x.classList.toggle('on', k === i); if (k === i) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); });
   box.querySelector('.lm-nav.prev').disabled = i === 0;
@@ -352,31 +354,91 @@ function mediaGo(box, to) {
   caps?.querySelectorAll('.lm-cap').forEach((x, k) => { x.hidden = k !== i; });
 }
 // Workflow box (29.11.2026): sažetak uz svakog leada, cijeli tok kad se otvori.
+// 30.11.2026: tok se dohvata unaprijed kad kartica uđe u ekran (najviše 3 istovremeno), pa se otvara odmah iz memorije;
+// ako podaci nisu stigli, box se otvori sa skeletonom. Keš je po leadu i važi 60 s (stariji se crta odmah i osvježi u pozadini).
+const FLOW_TTL = 60_000;
 const flowOf = (id) => (P.flow[id] ||= {});
+const flowQ = { running: 0, wait: [] };
 function swapFlow(id) {
   const l = P.leads.find((x) => x.id === id);
   const box = app.querySelector(`[data-flow-box="${CSS.escape(id)}"]`);
-  if (l && box) box.outerHTML = flowBox(l, flowOf(id), { esc });
+  if (!l || !box) return;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = flowBox(l, flowOf(id), { esc });
+  const neu = tpl.content.firstElementChild;
+  const ob = box.querySelector('.lf-bw');
+  const nb = neu.querySelector('.lf-bw');
+  // Otvoren box ostaje u DOM-u (animacija otvaranja se ne prekida), mijenja se samo zaglavlje i sadržaj.
+  if (ob && nb) {
+    const opening = box.classList.contains('is-opening');
+    box.className = neu.className + (opening ? ' is-opening' : '');
+    box.querySelector('.lf-h').replaceWith(neu.querySelector('.lf-h'));
+    ob.innerHTML = nb.innerHTML;
+  } else box.replaceWith(neu);
 }
+// Jedan dohvat po leadu u isto vrijeme; promjena leada (invalidacija) odbacuje spor odgovor.
+function fetchFlow(id) {
+  const S = flowOf(id);
+  if (S.p) return S.p;
+  const v = S.v || 0;
+  S.error = '';
+  const p = api(`/api/portal/leads/${encodeURIComponent(id)}/flow`).then((F) => {
+    if ((S.v || 0) !== v) return null;
+    S.data = F; S.at = Date.now();
+    const l = P.leads.find((x) => x.id === id);
+    if (l) l.flow = summaryFromFlow(F);
+    if (l && F.status && F.status !== l.status) { l.status = F.status; leadStore.update(id, { status: l.status }, P.counts); }
+    return F;
+  }).catch((e) => { if ((S.v || 0) === v) S.error = e.message || 'Could not load the workflow.'; return null; })
+    .finally(() => { if (S.p === p) S.p = null; });
+  S.p = p;
+  return p;
+}
+function prefetchFlow(id) {
+  const S = flowOf(id);
+  if (S.queued || S.p || (S.data && Date.now() - S.at < FLOW_TTL)) return;
+  S.queued = true;
+  flowQ.wait.push(id);
+  pumpFlow();
+}
+function pumpFlow() {
+  while (flowQ.running < 3 && flowQ.wait.length) {
+    const id = flowQ.wait.shift();
+    flowOf(id).queued = false;
+    flowQ.running++;
+    fetchFlow(id).then(() => { if (P.tab === 'leads' && flowOf(id).open) swapFlow(id); }).finally(() => { flowQ.running--; pumpFlow(); });
+  }
+}
+// Lead se promijenio (status, slanje poruke): zapamćeni tok više ne važi.
+function flowStale(id) { const S = flowOf(id); S.data = null; S.at = 0; S.v = (S.v || 0) + 1; S.p = null; S.queued = false; if (S.open && P.tab === 'leads') loadFlow(id); }
 async function loadFlow(id) {
   const S = flowOf(id);
-  S.loading = true; S.error = '';
+  const had = !!S.data;
+  S.loading = true;
   swapFlow(id);
-  try {
-    S.data = await api(`/api/portal/leads/${encodeURIComponent(id)}/flow`);
-    const l = P.leads.find((x) => x.id === id);
-    if (l) l.flow = summaryFromFlow(S.data);
-    if (l && S.data.status && S.data.status !== l.status) { l.status = S.data.status; leadStore.update(id, { status: l.status }, P.counts); }
-  } catch (e) { S.error = e.message || 'Could not load the workflow.'; }
+  await fetchFlow(id);
+  if (!S.data && !S.error && !S.p) await fetchFlow(id);
   S.loading = false;
+  S.reveal = !had;
   swapFlow(id);
+  S.reveal = false;
   setTimeout(() => { S.anim = false; }, 1600);
 }
 function toggleFlow(id) {
   const S = flowOf(id);
   S.open = !S.open;
   S.anim = S.open;
-  if (S.open) loadFlow(id); else swapFlow(id);
+  if (!S.open) { swapFlow(id); return; }
+  const fresh = S.data && Date.now() - S.at < FLOW_TTL;
+  if (fresh) { S.loading = false; swapFlow(id); } else loadFlow(id);
+  const box = app.querySelector(`[data-flow-box="${CSS.escape(id)}"]`);
+  const bw = box?.querySelector('.lf-bw');
+  if (bw && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    box.classList.add('is-opening');
+    const done = () => box.classList.remove('is-opening');
+    bw.addEventListener('animationend', done, { once: true });
+    setTimeout(done, 400);
+  }
 }
 
 // Jedna ponuda (kartica): broj, budžet, konačna cijena, izmjene, izbori, razrada, poruka.
@@ -1507,12 +1569,10 @@ function leadsView(resultsOnly = false) {
     const changes = l.renders.map((r, k) => (k && r.tweak ? `<li><b>Change ${k}</b>${esc(r.tweak)}</li>` : '')).join('');
     const sel = `<select class="status-sel s-${esc(l.status)}" data-lead-status="${esc(l.id)}" aria-label="Status of ${esc(l.name)}" ${readOnly() ? 'disabled title="Admin view is read-only. The client changes the status in their own portal."' : ''}>${STATUSES.map(([v, t]) => `<option value="${v}" ${l.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     return `${head}
-      <article class="lead has-calc${P.busy ? ' busy' : ''}" data-find="${esc([l.name, l.email, l.phone, l.ref, l.ref?.replace(/^L-0*/, ''), l.order?.no].filter(Boolean).join(' ').toLowerCase())}">
+      <article class="lead has-calc${P.busy ? ' busy' : ''}" data-lead-id="${esc(l.id)}" data-find="${esc([l.name, l.email, l.phone, l.ref, l.ref?.replace(/^L-0*/, ''), l.order?.no].filter(Boolean).join(' ').toLowerCase())}">
         <div class="shot-col">${mediaBox(l)}${pageBox(l)}</div>
         <div>
-          <div class="lead-top"><h2>${esc(l.name)}</h2>${l.ref ? `<span class="lead-ref" title="Lead ID: search it here or in GoHighLevel">${esc(l.ref)}${copyBtn(l.ref, 'lead ID')}</span>` : ''}${l.source === 'calculator' ? '<span class="pill" title="Made in the Calculator tab, with the customer in the store">In store</span>' : ''}${l.quoteSend?.toApprove ? `<button type="button" class="pill to-approve" data-act="approve-open" data-qk="${esc(l.id)}|p">To approve</button>` : ''}<span class="when">${esc(new Date(l.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }))} · <span class="pill">${esc(l.form)}</span></span>${sel}</div>
-          <div class="contact"><span class="cpair"><a href="mailto:${esc(l.email)}">${esc(l.email)}</a>${copyBtn(l.email, 'email', l.id, 'email')}</span><span class="cpair"><a href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${esc(l.phone)}</a>${copyBtn(l.phone, 'phone number', l.id, 'phone')}</span>${areaHint(l.phone)}${smsHint(l.sms)}</div>
-          ${replyLine(l)}
+          ${leadHead(l, sel)}
           ${bookingLine(l)}
           ${orderBox(l)}
           ${specSheet(l.details)}
@@ -1851,14 +1911,62 @@ function zoomVideo(src, poster = '') {
   box.focus();
   box.querySelector('video').play().catch(() => {});
 }
+// Brz pregled videa na prelaz mišem (30.11.2026): bez zvuka, u petlji, preko postera; loader dok se video učitava.
+// Na dodir nema automatskog puštanja (tap otvara plejer), a prefers-reduced-motion isključuje pregled.
+const canPreview = () => matchMedia('(hover: hover)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+function filmWarm(v, level) {
+  if (!v || v.preload === 'auto' || (level === 'metadata' && v.preload !== 'none')) return;
+  const was = v.preload;
+  v.preload = level;
+  if (was === 'none') v.load();
+}
+function filmStop(t) {
+  const v = t.querySelector('video');
+  if (v && !v.paused) v.pause();
+  t.classList.remove('playing', 'loading', 'live');
+}
+function filmStart(t) {
+  const v = t.querySelector('video');
+  if (!v) return;
+  filmWarm(v, 'auto');
+  t.classList.add('playing');
+  if (v.readyState < 3) t.classList.add('loading');
+  v.play().then(() => { if (t.classList.contains('playing') && !v.paused && v.readyState >= 2) t.classList.add('live'); t.classList.remove('loading'); }).catch(() => { t.classList.remove('loading'); });
+}
 app.addEventListener('mouseover', (e) => {
   const t = e.target.closest?.('.film-tile');
-  if (t && !t.contains(e.relatedTarget)) { const v = t.querySelector('video'); v.play().catch(() => {}); t.classList.add('playing'); }
+  if (t && canPreview() && !t.contains(e.relatedTarget)) filmStart(t);
 });
 app.addEventListener('mouseout', (e) => {
   const t = e.target.closest?.('.film-tile');
-  if (t && !t.contains(e.relatedTarget)) { const v = t.querySelector('video'); v.pause(); t.classList.remove('playing'); }
+  if (t && !t.contains(e.relatedTarget)) filmStop(t);
 });
+// Namjera: miš na okviru medija kartice znači da će video skoro zatrebati, pa se učitava cijeli prije nego što se pređe preko pločice.
+app.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const lm = e.target.closest?.('.lm');
+  if (lm && !lm.contains(e.relatedTarget)) lm.querySelectorAll('.film-tile video').forEach((v) => filmWarm(v, 'auto'));
+});
+// Video izlazi iz stanja "učitava se" tek kad stvarno krene; ako zastane, loader se vraća.
+app.addEventListener('playing', (e) => { const t = e.target.closest?.('.film-tile'); if (t && t.classList.contains('playing')) { t.classList.remove('loading'); t.classList.add('live'); } }, true);
+app.addEventListener('waiting', (e) => { const t = e.target.closest?.('.film-tile'); if (t && t.classList.contains('playing')) t.classList.add('loading'); }, true);
+
+// Kartice koje uđu u ekran (30.11.2026): video dobija metapodatke unaprijed, a Workflow tok se dohvata u pozadini.
+const cardIO = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const en of entries) {
+    if (!en.isIntersecting) continue;
+    const card = en.target;
+    card.querySelectorAll('.film-tile video').forEach((v) => filmWarm(v, 'metadata'));
+    if (card.dataset.leadId) prefetchFlow(card.dataset.leadId);
+  }
+}, { rootMargin: '300px 0px' }) : null;
+let cardWatchQueued = false;
+function watchCards() {
+  if (!cardIO || cardWatchQueued) return;
+  cardWatchQueued = true;
+  requestAnimationFrame(() => { cardWatchQueued = false; app.querySelectorAll('article.lead[data-lead-id]').forEach((c) => cardIO.observe(c)); });
+}
+if (cardIO) new MutationObserver(watchCards).observe(app, { childList: true, subtree: true });
 
 let searchTimer;
 // Trenutna pretraga (22.11.2026): sakrije kartice koje ne odgovaraju, bez čekanja servera i bez ponovnog crtanja.
@@ -1907,6 +2015,7 @@ app.addEventListener('change', async (e) => {
       const patch = { status: el.value, ...(r?.order ? { order: r.order } : {}) };
       if (l) { P.counts[prev] = Math.max(0, (P.counts[prev] || 1) - 1); P.counts[el.value] = (P.counts[el.value] || 0) + 1; Object.assign(l, patch); }
       leadStore.update(id, patch, P.counts);
+      flowStale(id);
       if (await loadLeads()) render();
       el.className = `status-sel s-${el.value}`;
     } catch (err) { JLUI.alert(err.message); el.value = prev; }
@@ -2089,6 +2198,68 @@ const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.
 function areaHint(phone) {
   const a = areaOf(phone);
   return a ? `<span class="area-hint" title="Area code ${esc(a.code)} · ${esc(a.region)}. Where the number is from, not always where the customer lives.">${PIN}${esc(a.label)}</span>` : '';
+}
+// Zaglavlje kartice leada (30.11.2026): isti sadržaj u četiri rasporeda za izbor. `?hdr=v1..v4` (samo lokalno) prebacuje;
+// podrazumijevano h1-editorial. Kad se izabere jedan, ostali se brišu.
+const HDR_VARIANTS = { v1: 'h1-editorial', v2: 'h2-identity-card', v3: 'h3-two-rows', v4: 'h4-compact-strip' };
+function hdrVariant() {
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return 'h1-editorial';
+  const q = new URLSearchParams(location.search).get('hdr') || '';
+  return HDR_VARIANTS[q] || (Object.values(HDR_VARIANTS).includes(q) ? q : 'h1-editorial');
+}
+const lhI = (d) => `<svg class="lh-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const LHI = {
+  mail: lhI('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7.5l8.5 6 8.5-6"/>'),
+  phone: lhI('<path d="M21 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8.1 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>'),
+  sms: lhI('<path d="M20.5 15.5a2 2 0 0 1-2 2H8l-4.5 3.5V6.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/>'),
+  smsOff: lhI('<path d="M20.5 15.5a2 2 0 0 1-2 2H8l-4.5 3.5V6.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/><path d="M4 4l16 16"/>'),
+  pin: lhI('<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/>'),
+  clock: lhI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+};
+function leadHead(l, sel) {
+  const v = hdrVariant();
+  const tel = l.phone.replace(/[^\d+]/g, '');
+  const smsOk = l.sms?.ok !== false;
+  const nm = esc(l.name);
+  const initials = (String(l.name).match(/[\p{L}\p{N}]+/gu) || ['?']).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const ref = l.ref ? `<span class="lead-ref" title="Lead ID: search it here or in GoHighLevel">${esc(l.ref)}${copyBtn(l.ref, 'lead ID')}</span>` : '';
+  const pills = `${l.source === 'calculator' ? '<span class="pill" title="Made in the Calculator tab, with the customer in the store">In store</span>' : ''}${l.quoteSend?.toApprove ? `<button type="button" class="pill to-approve" data-act="approve-open" data-qk="${esc(l.id)}|p">To approve</button>` : ''}`;
+  const date = esc(new Date(l.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }));
+  const form = esc(l.form);
+  const sep = '<i class="lh-sep" aria-hidden="true">·</i>';
+  const a = areaOf(l.phone);
+  const loc = a ? `<span class="lh-c lh-loc" title="Area code ${esc(a.code)} · ${esc(a.region)}. Where the number is from, not always where the customer lives.">${LHI.pin}<span>${esc(a.label)}</span></span>` : '';
+  const consent = !l.sms ? '' : l.sms.ok
+    ? `<span class="lh-c lh-consent ok">${LHI.sms}<span>Texts OK${l.sms.mkt ? ' · offers too' : ''}</span></span>`
+    : `<span class="lh-c lh-consent no">${LHI.smsOff}<span>No texts, email only</span></span>`;
+  const act = (href, label, ic) => `<a class="lh-act" href="${esc(href)}" title="${label}" aria-label="${label} ${nm}">${ic}</a>`;
+  const acts = `${act(`mailto:${l.email}`, 'Email', LHI.mail)}${act(`tel:${tel}`, 'Call', LHI.phone)}${smsOk ? act(`sms:${tel}`, 'Text', LHI.sms) : ''}`;
+  const emailChip = `<span class="lh-c lh-email"><a class="lh-cl" href="mailto:${esc(l.email)}">${LHI.mail}<span>${esc(l.email)}</span></a>${copyBtn(l.email, 'email', l.id, 'email')}</span>`;
+  const phoneChip = `<span class="lh-c lh-phone"><a class="lh-cl" href="tel:${esc(tel)}">${LHI.phone}<span>${esc(l.phone)}</span></a>${copyBtn(l.phone, 'phone number', l.id, 'phone')}</span>`;
+  const reply = replyLine(l);
+  let body;
+  if (v === 'h2-identity-card') {
+    body = `<div class="lh-av" aria-hidden="true">${esc(initials)}</div>
+      <div class="lh-who"><h2 class="lh-name">${nm}</h2><div class="lh-id">${ref}${pills}</div></div>
+      <div class="lh-side">${sel}<span class="lh-when">${date}${sep}${form}</span></div>
+      <div class="lh-chips">${emailChip}${phoneChip}${loc}${consent}</div>`;
+  } else if (v === 'h3-two-rows') {
+    body = `<div class="lh-top"><div class="lh-who"><h2 class="lh-name">${nm}</h2>${ref}${pills}</div><div class="lh-side">${sel}<span class="lh-acts">${acts}</span></div></div>
+      <p class="lh-when">${LHI.clock}<span>${date}</span>${sep}<span>${form}</span></p>
+      <dl class="lh-grid"><div><dt>Contact</dt><dd>${emailChip}${phoneChip}</dd></div>${loc ? `<div><dt>Location</dt><dd>${loc}</dd></div>` : ''}${consent ? `<div><dt>Consent</dt><dd>${consent}</dd></div>` : ''}</dl>`;
+  } else if (v === 'h4-compact-strip') {
+    const pop = (inner) => `<span class="lh-pop">${inner}</span>`;
+    body = `<div class="lh-line"><h2 class="lh-name">${nm}</h2>${ref}${pills}${sel}</div>
+      <div class="lh-strip"><span class="lh-si">${emailChip}${pop(acts)}</span><span class="lh-si">${phoneChip}${pop(acts)}</span>${loc ? `<span class="lh-si">${loc}</span>` : ''}${consent ? `<span class="lh-si">${consent}</span>` : ''}</div>
+      <p class="lh-when">${LHI.clock}<span>${date}</span>${sep}<span>${form}</span></p>`;
+  } else {
+    const btn = (href, ic, text, copy) => `<span class="lh-bt"><a class="lh-btl" href="${esc(href)}">${ic}<span>${text}</span></a>${copy}</span>`;
+    body = `<div class="lh-main"><h2 class="lh-name">${nm}</h2>${sel}</div>
+      <p class="lh-meta">${ref}${sep}<span>${date}</span>${sep}<span>${form}</span>${pills}</p>
+      <div class="lh-btns">${btn(`mailto:${l.email}`, LHI.mail, esc(l.email), copyBtn(l.email, 'email', l.id, 'email'))}${btn(`tel:${tel}`, LHI.phone, esc(l.phone), copyBtn(l.phone, 'phone number', l.id, 'phone'))}${smsOk ? `<span class="lh-bt"><a class="lh-btl" href="sms:${esc(tel)}">${LHI.sms}<span>Text</span></a></span>` : ''}</div>
+      ${loc || consent ? `<p class="lh-sub">${loc}${consent}</p>` : ''}`;
+  }
+  return `<header class="lh ${v}">${body}${reply}</header>`;
 }
 // A2P (25.11.2026): da li je kupac na formi pristao na SMS. Stari leadovi nemaju zapis pa nema ni oznake.
 function smsHint(sms) {

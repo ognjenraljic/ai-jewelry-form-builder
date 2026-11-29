@@ -98,21 +98,26 @@ export function flowBox(l, S, { esc }) {
   const head = `<button type="button" class="lf-h" data-flow-toggle="${esc(l.id)}" aria-expanded="${open}"><span class="lf-ic">${IC.flow}</span><b>Workflow</b><span class="lf-sum">${summaryHtml(l, esc) || '<span>No messages yet</span>'}</span><span class="lf-chev">${IC.chev}</span></button>`;
   let body = '';
   if (open) {
-    if (S.loading && !F) body = '<p class="lf-none" role="status">Loading…</p>';
-    else if (S.error && !F) body = `<p class="lf-none" role="alert">${esc(S.error)}</p>`;
-    else if (F) {
+    if (F) {
       const c = F.counts || {};
       const nums = [`${c.texts || 0} ${(c.texts || 0) === 1 ? 'text' : 'texts'}`, `${c.emails || 0} ${(c.emails || 0) === 1 ? 'email' : 'emails'}`, ...(c.ghl ? [`${c.ghl} via GHL`] : [])].map((x) => `<span>${esc(x)}</span>`).join('');
-      body = `<div class="lf-body">
+      body = `<div class="lf-body${S.reveal ? ' is-reveal' : ''}">
         <div class="lf-top"><div class="lf-nums">${nums}${c.failed ? `<span class="lf-bad">${esc(`${c.failed} failed`)}</span>` : ''}</div>${S.loading ? '<span class="lf-ld">Updating…</span>' : ''}</div>
         ${lane(F.steps || [], esc, 'Quote follow-up steps')}
         ${(F.extra || []).length ? `<p class="lf-lt">Also</p>${lane(F.extra, esc, 'Other messages for this lead')}` : ''}
         ${nextUp(F, esc)}
         <p class="lf-lt">Messages</p>${messages(F, S, esc)}
       </div>`;
-    }
+    } else if (S.error) body = `<div class="lf-body"><p class="lf-none" role="alert">${esc(S.error)}</p></div>`;
+    else body = skeleton();
   }
-  return `<div class="lf${open ? ' is-open' : ''}${S?.anim ? ' is-anim' : ''}" data-flow-box="${esc(l.id)}">${head}${body}</div>`;
+  return `<div class="lf${open ? ' is-open' : ''}${S?.anim ? ' is-anim' : ''}" data-flow-box="${esc(l.id)}">${head}${open ? `<div class="lf-bw">${body}</div>` : ''}</div>`;
+}
+
+// Dok tok stiže: oblik prave trake koraka i dva reda poruka koji "dišu", iste visine kao pravi sadržaj (bez skoka).
+function skeleton() {
+  const steps = [0, 1, 2, 3, 4, 5].map((i) => `${i ? '<li class="lf-k lf-sk" aria-hidden="true"></li>' : ''}<li class="lf-s lf-sk" style="--k:${i}" aria-hidden="true"><span class="lf-c"></span><b></b><small></small></li>`).join('');
+  return `<div class="lf-body is-skel" role="status" aria-label="Loading the workflow"><div class="lf-top"><div class="lf-nums"><span class="lf-skb"></span><span class="lf-skb"></span></div></div><ol class="lf-lane">${steps}</ol><div class="lf-skn"></div><p class="lf-lt">Messages</p><ul class="lf-msgs lf-skm" aria-hidden="true"><li><i></i><i></i><i></i></li><li><i></i><i></i><i></i></li></ul></div>`;
 }
 
 // Sažetak za zatvoreno stanje iz cijelog toka (poslije slanja ili otvaranja boxa, da lista i box kažu isto).

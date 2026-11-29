@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stripAudio } from '../src/mp4.js';
+import { stripAudio, faststart } from '../src/mp4.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'mp4-'));
 let fails = 0;
@@ -30,5 +30,25 @@ const silent = join(dir, 'silent.mp4');
 execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x160:rate=24:duration=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', silent]);
 ok(stripAudio(readFileSync(silent)) === null, 'video bez zvuka se ne dira');
 ok(stripAudio(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9])) === null, 'pokvaren fajl se ne dira');
+
+// Faststart: moov iza mdat se prebaci na početak, kadrovi ostaju isti; već ispred = ne dira se.
+const layout = (f) => execFileSync('python3', ['-c', 'import struct,sys\nb=open(sys.argv[1],"rb").read();i=0;o=[]\nwhile i<len(b):\n s,t=struct.unpack(">I4s",b[i:i+8]);o.append(t.decode());i+=s\nprint(",".join(o))', f]).toString().trim();
+for (const [name, extra] of [['sa zvukom', ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-c:a', 'aac']], ['bez zvuka', []]]) {
+  const tail = join(dir, `tail-${extra.length}.mp4`);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x320:rate=24:duration=3', ...extra, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-shortest', tail]);
+  ok(layout(tail).indexOf('moov') > layout(tail).indexOf('mdat'), `faststart ${name}: ulaz ima moov iza mdat`);
+  const fs = faststart(readFileSync(tail));
+  ok(fs && fs.length === readFileSync(tail).length, `faststart ${name}: ista veličina`);
+  const dst2 = join(dir, `fast-${extra.length}.mp4`);
+  writeFileSync(dst2, fs);
+  ok(layout(dst2).indexOf('moov') < layout(dst2).indexOf('mdat'), `faststart ${name}: moov ispred mdat (${layout(dst2)})`);
+  let clean = true;
+  try { clean = !execFileSync('ffmpeg', ['-v', 'error', '-i', dst2, '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim(); } catch { clean = false; }
+  ok(clean, `faststart ${name}: dekodira se bez greške`);
+  ok(streams(dst2).find((s) => s.codec_type === 'video').nb_frames === streams(tail).find((s) => s.codec_type === 'video').nb_frames, `faststart ${name}: isti broj kadrova`);
+  ok(faststart(fs) === null, `faststart ${name}: već ispred se ne dira`);
+  if (extra.length) { const both = faststart(stripAudio(readFileSync(tail))); ok(both && !streams(Object.assign(dst2, {}) && (writeFileSync(join(dir, 'both.mp4'), both), join(dir, 'both.mp4'))).some((s) => s.codec_type === 'audio'), `faststart ${name}: strip pa faststart radi`); }
+}
+ok(faststart(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9])) === null, 'faststart: pokvaren fajl se ne dira');
 if (fails) { console.log(`${fails} FAIL`); process.exit(1); }
 console.log('MP4 audio strip checks passed.');

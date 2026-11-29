@@ -86,3 +86,31 @@ export function stripAudio(bytes) {
   for (const part of parts) { res.set(part, p); p += part.length; }
   return res;
 }
+
+// Safari ne počinje video dok ne pročita `moov` (opis kadrova). Kad je `moov` iza `mdat` (ffmpeg bez faststart),
+// Safari mora skinuti cijeli fajl prije prvog kadra. Ovdje se `moov` prebaci ispred `mdat`, a pomaci komada (stco/co64)
+// se povećaju za veličinu `moov`. Već je ispred, fragmentiran ili nešto neočekivano: vraća null (original ostaje).
+export function faststart(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const top = boxes(b, 0, b.length);
+  if (!top || top.some((x) => x.type === 'moof')) return null;
+  const moov = top.find((x) => x.type === 'moov');
+  const mdat = top.find((x) => x.type === 'mdat');
+  if (!moov || !mdat || moov.head !== 8 || moov.start < mdat.start) return null;
+  const kids = boxes(b, moov.start + moov.head, moov.start + moov.size);
+  if (!kids) return null;
+  const moved = b.slice(moov.start, moov.start + moov.size);
+  const traks = (boxes(moved, 8, moved.length) || []).filter((x) => x.type === 'trak');
+  if (!traks.length) return null;
+  // stco je 32-bit: ako bi pomak prešao 4 GB, ne diramo.
+  if (mdat.start + mdat.size + moov.size >= 2 ** 32) return null;
+  for (const t of traks) if (!shiftOffsets(moved, t, -moov.size)) return null;
+  const res = new Uint8Array(b.length);
+  let p = 0;
+  for (const x of top) {
+    if (x.type === 'moov') continue;
+    if (x === mdat) { res.set(moved, p); p += moved.length; }
+    res.set(b.subarray(x.start, x.start + x.size), p); p += x.size;
+  }
+  return p === b.length ? res : null;
+}

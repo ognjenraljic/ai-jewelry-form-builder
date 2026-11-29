@@ -13,7 +13,7 @@ import { estimate, leadSpecFrom, quoteBody, dimKey, applyMarket, MARKET_METALS, 
 import { leadPageHtml, PAGE_ACTIONS, pageFacts } from './leadpage.js';
 import { METALS, THRESHOLDS, rangeParams, metalSeries, metalSettings, cleanMetalSettings, metalSweep, fetchSpot, recentAlerts } from './metals.js';
 import { cleanAssistant, assistantSettings, assistantSize, bannedHit, RULE_FIELDS, DEFAULT_ASSIST, sampleFacts, pageAnswer, MAX_TOTAL, ASSIST_FIELDS, loadChat, saveChat, overLimit, publicMessages, runChat, tidy, pageSystemPrompt, pageFactsText, pricesOk, PAGE_FALLBACK, pageGreeting, pageSuggestions, portalSystemPrompt, PORTAL_SUGGESTIONS, statsText, pricingText, pricingLookup, MAX_MESSAGE } from './assistant.js';
-import { stripAudio } from './mp4.js';
+import { stripAudio, faststart } from './mp4.js';
 import { mailOn, sendMail, validEmail, emailList } from './mail.js';
 import { pikaOn, pikaImages, pikaImage, pikaBalance, pikaJob, jobFile, jobCharge, startFilm, VIDEO_MODELS, filmModels as filmModelsOn, primaryFilm, extraFilms, modelKeyOf } from './pika.js';
 import { sealPortalToken, openPortalToken, activePortalSession } from './portal-links.js';
@@ -745,7 +745,10 @@ async function settleFilm(env, film) {
   const raw = new Uint8Array(await res.arrayBuffer());
   let silent = null;
   try { silent = stripAudio(raw); } catch (err) { console.error('film audio strip', err.message); }
-  await env.MEDIA.put(key, silent || raw, { httpMetadata: { contentType: 'video/mp4' } });
+  // Safari počinje tek kad pročita `moov`: ako je iza videa, prebaci se na početak (30.11.2026).
+  let ready = silent || raw;
+  try { ready = faststart(ready) || ready; } catch (err) { console.error('film faststart', err.message); }
+  await env.MEDIA.put(key, ready, { httpMetadata: { contentType: 'video/mp4' } });
   const cost = (await jobCharge(env, job)) ?? film.cost_usd;
   // Vrijeme generisanja: koliko je posao trajao kod Pike (runtime_s), inače od pokretanja do preuzimanja.
   const ms = Number(job.runtime_s) > 0 ? Math.round(job.runtime_s * 1000) : Date.now() - film.created_at;
@@ -2947,14 +2950,18 @@ async function flowSummaries(env, client, d, st, rows, now = Date.now()) {
 async function leadFlow(env, client, leadId, now = Date.now()) {
   const d = parseJson(client.data);
   const st = autoOf(d);
-  const row = await env.DB.prepare(`SELECT l.*, f.data AS form_data, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.id = ? AND f.client_id = ?`).bind(leadId, client.id).first();
+  // Jedan krug upita umjesto devet za redom (30.11.2026): red leada, poruke, termin i kanali idu paralelno.
+  const [row, evRows, bookedRow, conf, quo] = await Promise.all([
+    env.DB.prepare(`SELECT l.*, f.data AS form_data, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.id = ? AND f.client_id = ?`).bind(leadId, client.id).first(),
+    env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.tries, e.channel, e.target, e.body, e.acked_at, e.ext_id, e.delivery, e.lead_id, e.appt_id, l.name, l.email, l.lead_no, l.phone, l.consent, json_extract(l.quotes, '$.sent.by') AS qby
+      FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.client_id = ? AND e.lead_id = ? AND e.ev != 'test' ORDER BY e.at DESC LIMIT 80`).bind(client.id, leadId).all().then((r) => r.results),
+    env.DB.prepare(`SELECT 1 AS x FROM appointments WHERE lead_id = ? AND status IN ('booked', 'done') LIMIT 1`).bind(leadId).first(),
+    st.on ? ghlConfig(env, client) : null,
+    st.on && st.texts === 'quo' ? quoConfig(env, client) : null,
+  ]);
   if (!row) return null;
-  const conf = st.on ? await ghlConfig(env, client) : null;
-  const quo = st.on && st.texts === 'quo' ? await quoConfig(env, client) : null;
   const ch = { conf: !!conf, quo: !!quo };
   const storeTz = bookingSettings(d.booking).tz;
-  const evRows = (await env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.tries, e.channel, e.target, e.body, e.acked_at, e.ext_id, e.delivery, e.lead_id, e.appt_id, l.name, l.email, l.lead_no, l.phone, l.consent, json_extract(l.quotes, '$.sent.by') AS qby
-      FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.client_id = ? AND e.lead_id = ? AND e.ev != 'test' ORDER BY e.at DESC LIMIT 80`).bind(client.id, leadId).all()).results;
   const byId = new Map(evRows.map((r) => [r.id, r]));
   const pg = parseJson(row.page);
   const qs = parseJson(row.quotes);
@@ -2963,7 +2970,7 @@ async function leadFlow(env, client, leadId, now = Date.now()) {
   const tl = offerTimeline({ pricing, quotes: qs, lead: { createdAt: row.created_at } }, now);
   const sentAt = Number(qs.sent?.at) || 0;
   const paid = !!parseJson(row.deposit).paidAt;
-  const booked = !!(await env.DB.prepare(`SELECT 1 AS x FROM appointments WHERE lead_id = ? AND status IN ('booked', 'done') LIMIT 1`).bind(leadId).first());
+  const booked = !!bookedRow;
   const replied = Number(pg.repliedAt) >= tl.from && Number(pg.repliedAt) > 0;
   const status = row.status || 'new';
   // Zašto poruke za ponudu staju (ako staju).

@@ -2009,3 +2009,129 @@ button.pill.to-approve:hover { background: rgba(240, 162, 59, .26); }
   .lf-mr b { grid-column: 1; } .lf-mr .lf-ch { grid-column: 2; grid-row: 2; justify-self: end; }
   .lf-s { width: 64px; }
 }
+
+/* ===== Video pregled na prelaz mišem (30.11.2026) ===== */
+.film-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transition: opacity .25s ease; }
+.film-tile.live .film-poster { opacity: 0; }
+.film-load { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ink) 22%, transparent); border-top-color: var(--accent); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.film-tile.loading .film-load { opacity: 1; animation: film-spin .8s linear infinite; }
+.film-tile.loading .film-poster { filter: brightness(.7); }
+.film-tile.loading .film-play { opacity: 0; }
+@keyframes film-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .film-tile.loading .film-load { animation: none; border-top-color: var(--ink-soft); } .film-poster { transition: none; } }
+
+/* ===== Workflow box: otvaranje i skeleton (30.11.2026) ===== */
+.lf-bw { display: grid; grid-template-rows: 1fr; }
+.lf-bw > .lf-body { min-height: 0; }
+@keyframes lf-open { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+.lf.is-opening .lf-bw { animation: lf-open .23s cubic-bezier(.2, .7, .2, 1) both; }
+.lf.is-opening .lf-bw > .lf-body { overflow: hidden; }
+@keyframes lf-reveal { from { opacity: 0; } to { opacity: 1; } }
+.lf-body.is-reveal { animation: lf-reveal .22s ease both; }
+.lf-body.is-skel { min-height: 286px; }
+@keyframes lf-breathe { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+.lf-sk .lf-c { border: 1.5px solid var(--line-strong); background: var(--surface-2); }
+.lf-sk b, .lf-sk small { display: block; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.lf-sk b { width: 46px; margin-top: 3px; }
+.lf-sk small { width: 30px; height: 7px; }
+.lf-k.lf-sk { background: linear-gradient(var(--line-strong), var(--line-strong)) 0 50% / 100% 1.6px no-repeat; }
+.lf-k.lf-sk::after { display: none; }
+.lf-sk, .lf-skb, .lf-skm i, .lf-skn { animation: lf-breathe 1.4s ease-in-out infinite; animation-delay: calc(var(--k, 0) * 90ms); }
+.lf-skb { display: inline-block; width: 62px; height: 20px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+.lf-skn { height: 36px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.lf-skm { gap: 0; }
+.lf-skm li { display: grid; grid-template-columns: 112px minmax(0, 1fr) 70px; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); }
+.lf-skm li:first-child { border-top: 0; }
+.lf-skm i { display: block; height: 9px; border-radius: 5px; background: var(--surface-2); }
+.lf-skm i:nth-child(2) { width: 62%; }
+@media (prefers-reduced-motion: reduce) { .lf.is-opening .lf-bw, .lf-body.is-reveal { animation: none; } .lf-sk, .lf-skb, .lf-skm i, .lf-skn { animation: none; opacity: .7; } }
+
+/* ===== Zaglavlje kartice leada: četiri rasporeda (30.11.2026), podrazumijevano h1-editorial ===== */
+.lh { --lh-won: #9be38a; display: grid; gap: 10px; min-width: 0; margin: 0 0 12px; }
+.lh .lh-name { margin: 0; font-family: var(--serif); font-weight: 600; font-size: 26px; line-height: 1.08; letter-spacing: .005em; color: var(--ink); overflow-wrap: anywhere; }
+.lh .lh-ic { width: 16px; height: 16px; flex: none; }
+.lh .status-sel { margin-left: 0; padding: 6px 13px; font-size: 12px; letter-spacing: .02em; background: color-mix(in srgb, var(--surface-2) 80%, transparent); }
+.lh .status-sel.s-new { background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); color: var(--accent); }
+.lh .status-sel.s-contacted, .lh .status-sel.s-quoted { background: color-mix(in srgb, var(--warn) 10%, var(--surface-2)); color: var(--warn); }
+.lh .status-sel.s-won { background: color-mix(in srgb, var(--lh-won) 10%, var(--surface-2)); }
+.lh .lead-ref { padding-left: 10px; }
+.lh .reply-line { margin: 0; }
+.lh .pill { white-space: nowrap; }
+.lh-sep { font-style: normal; color: var(--ink-faint); }
+.lh a { color: inherit; text-decoration: none; }
+.lh-c { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--ink-soft); }
+.lh-c .lh-ic { color: var(--ink-faint); }
+.lh-cl { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--ink); }
+.lh-cl > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lh-cl:hover > span { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.lh-cl:focus-visible, .lh-act:focus-visible, .lh-btl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.lh-loc .lh-ic { color: var(--accent); }
+.lh-consent.ok { color: var(--accent); }
+.lh-consent.ok .lh-ic { color: var(--accent); }
+.lh-consent.no { color: var(--warn); }
+.lh-consent.no .lh-ic { color: var(--warn); }
+.lh-act { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--ink-soft); transition: color .15s, border-color .15s, background .15s; }
+.lh-act:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); }
+.lh-acts { display: inline-flex; gap: 6px; }
+
+/* h1-editorial: veliko ime, jedan suptilan red podataka, kontakti kao dugmad, status kao pilula desno */
+.h1-editorial .lh-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.h1-editorial .lh-name { font-size: 30px; }
+.h1-editorial .lh-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; margin: -2px 0 2px; font-size: 12.5px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.h1-editorial .lh-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.lh-bt { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 12px; background: color-mix(in srgb, var(--surface-2) 70%, transparent); transition: border-color .15s, background .15s; }
+.lh-bt:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface-2)); }
+.lh-btl { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 6px 8px 12px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.lh-btl:last-child { padding-right: 13px; }
+.lh-btl .lh-ic { color: var(--accent); }
+.lh-btl > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lh-bt .copy-btn { margin-right: 4px; }
+.h1-editorial .lh-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0; }
+
+/* h2-identity-card: avatar sa inicijalima, ime i broj, status i datum desno, ispod čipovi */
+.h2-identity-card { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 55%, transparent), color-mix(in srgb, var(--bg) 40%, var(--surface))); }
+.lh-av { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; font-family: var(--serif); font-weight: 600; font-size: 22px; letter-spacing: .04em; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 6%, transparent); }
+.h2-identity-card .lh-who { min-width: 0; display: grid; gap: 5px; }
+.h2-identity-card .lh-id { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.h2-identity-card .lh-side { display: grid; justify-items: end; gap: 6px; }
+.lh-when { font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; margin: 0; }
+.h2-identity-card .lh-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.h2-identity-card .lh-chips .lh-c { padding: 4px 6px 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--bg) 45%, var(--surface)); }
+.h2-identity-card .lh-chips .lh-c:not(.lh-email):not(.lh-phone) { padding-right: 11px; }
+.h2-identity-card .reply-line { grid-column: 1 / -1; }
+
+/* h3-two-rows: gore ime, status i akcije; dole mreža od tri kolone kao tabela izbora */
+.h3-two-rows { gap: 8px; }
+.h3-two-rows .lh-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; }
+.h3-two-rows .lh-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.h3-two-rows .lh-side { display: inline-flex; align-items: center; gap: 10px; }
+.h3-two-rows .lh-when .lh-ic { color: var(--ink-faint); width: 14px; height: 14px; }
+.lh-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; margin: 4px 0 0; padding: 12px 16px; border-radius: 14px; background: color-mix(in srgb, var(--bg) 55%, var(--surface)); border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.lh-grid > div { min-width: 0; }
+.lh-grid dt { margin: 0 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-faint); }
+.lh-grid dd { margin: 0; display: grid; gap: 4px; justify-items: start; min-width: 0; }
+.lh-grid .lh-consent { font-weight: 600; }
+
+/* h4-compact-strip: jedan red sa imenom, brojem i statusom, ispod tanka traka sa ikonama i hover karticama */
+.h4-compact-strip { gap: 8px; }
+.h4-compact-strip .lh-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.h4-compact-strip .lh-name { font-size: 22px; }
+.h4-compact-strip .status-sel { flex: none; margin-left: auto; }
+.h4-compact-strip .lh-when .lh-ic, .h3-two-rows .lh-when .lh-ic { color: var(--ink-faint); width: 14px; height: 14px; }
+.lh-strip { display: flex; flex-wrap: wrap; align-items: stretch; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.lh-si { position: relative; display: inline-flex; align-items: center; padding: 8px 14px 8px 0; margin-right: 14px; min-width: 0; max-width: 100%; border-right: 1px solid var(--line); }
+.lh-si:last-child { border-right: 0; margin-right: 0; padding-right: 0; }
+.lh-pop { position: absolute; left: 0; top: 100%; z-index: 5; display: inline-flex; gap: 6px; margin-top: -2px; padding: 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 14px 34px rgba(0, 0, 0, .45); opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity .14s, transform .14s, visibility 0s .14s; }
+.lh-si:hover .lh-pop, .lh-si:focus-within .lh-pop { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+@media (hover: none) { .lh-pop { display: none; } }
+
+@media (max-width: 720px) {
+  .lh .lh-name, .h1-editorial .lh-name { font-size: 25px; }
+  .h2-identity-card { grid-template-columns: auto minmax(0, 1fr); }
+  .h2-identity-card .lh-side { grid-column: 1 / -1; grid-auto-flow: column; justify-content: space-between; align-items: center; justify-items: start; }
+  .lh-grid { grid-template-columns: 1fr; gap: 12px; }
+  .lh-si { border-right: 0; margin-right: 0; padding-right: 14px; }
+  .h1-editorial .lh-main { flex-wrap: wrap; }
+  .lh-bt { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .lh-pop, .lh-act, .lh-bt { transition: none; } }
