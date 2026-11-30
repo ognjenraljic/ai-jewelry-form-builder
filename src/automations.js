@@ -13,7 +13,7 @@ const M = 60_000;
 const H = 60 * M;
 const D = 24 * H;
 
-export const AUTO_DEFAULTS = { on: false, offer: true, appts: true, reviews: true, holdout: 10, reviewDays: 1, grillzReviewDays: 3, texts: 'ghl', quoteMode: 'approve' };
+export const AUTO_DEFAULTS = { on: false, offer: true, appts: true, reviews: true, holdout: 0, reviewDays: 1, grillzReviewDays: 3, texts: 'ghl', quoteMode: 'approve' };
 
 // Događaj -> [tag u GHL-u, grupa, kada (za portal i uputstvo)]. Imena tagova se ne mijenjaju: na njih su vezani workflowi.
 export const EVENTS = {

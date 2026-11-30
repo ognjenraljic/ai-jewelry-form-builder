@@ -47,6 +47,12 @@ const tlx = offerTimeline({ pricing: {}, quotes: {}, lead: { createdAt: T0x } },
 ok(offerEvents({ tl: tlx, leadId: 'L', views: 0, clicks: [], replied: T0x + HR }).length === 0 && offerEvents({ tl: tlx, leadId: 'L', views: 0, clicks: [], replied: T0x - HR }).length > 0, 'odgovor kupca poslije početka ponude gasi offer događaje (raniji odgovor ne)');
 ok(autoSettings({ texts: 'sms', templates: { picked_up: 'x', offer_24h: 'ok <b>' } }).texts === 'ghl' && !autoSettings({ templates: { picked_up: 'x', offer_24h: 'fine' } }).templates.picked_up && autoSettings({ templates: { offer_24h: 'fine' } }).templates.offer_24h === 'fine', 'autoSettings čisti kanal i šablone');
 
+{
+  const T = Date.parse('2026-11-29T17:00:00Z');
+  const pd = pickDelivery([{ direction: 'outbound', messageType: 'TYPE_EMAIL', dateAdded: new Date(T + 5000).toISOString(), meta: { email: { status: 'delivered' } } }], T - 1000, T + 60_000);
+  ok(pd.email?.status === 'delivered', `GHL mejl: stanje iz meta.email.status (${pd.email?.status})`);
+  ok(autoSettings({}).holdout === 0 && autoSettings({ holdout: 20 }).holdout === 20, 'kontrolna grupa podrazumijevano isključena, 20% se čuva');
+}
 // ---------- Pomoćnici za radnje ----------
 async function mkClient(name, { gate = false } = {}) {
   const client = (await fetch(`${BASE}/api/admin/clients`, { method: 'POST', headers: H, body: JSON.stringify({ name: `${name} ${tag}` }) }).then(j)).body.client;
@@ -603,6 +609,7 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   await swAt(h3.at + 5 * 60_000);
   const h3b = rowOf(await wfAt(K, h3.at + 5 * 60_000), h3.id);
   ok(h3b.delivery.sms?.status === 'unknown' && h3b.status === 'sent', 'nepoznat GHL status = "unknown", bez pada');
+  ok(/sent/i.test(h3b.show?.text || '') && h3b.show.key === 'sent', `poruka nađena u GHL-u bez poznatog stanja = poslata, ne "Ran in GHL" (${h3b.show?.text})`);
   // Ravan oblik odgovora iz dokumentacije se isto čita
   await fetch(`${GHL}/_conv_fail?flat=1`);
   const K3b = await mkLead(K, { name: 'Di Flat', phone: '303 555 0404' });

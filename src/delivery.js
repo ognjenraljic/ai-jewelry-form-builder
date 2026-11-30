@@ -64,7 +64,8 @@ export function pickDelivery(messages, from, to) {
     const at = Date.parse(m.dateAdded || m.createdAt || '') || 0;
     if (!kind || !at || at < from || at > to) continue;
     if (out[kind] && out[kind].at >= at) continue;
-    const n = normStatus(m.status);
+    // GHL mejl često nema status na poruci nego u meta.email (30.11.2026: svi mejlovi Districta su bili "unknown").
+    const n = normStatus(m.status || m.meta?.email?.status || m.meta?.status);
     out[kind] = { status: n.status, final: n.final, bad: n.bad, error: n.bad ? msgError(m) : '', at };
   }
   return out;

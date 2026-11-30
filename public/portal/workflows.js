@@ -158,7 +158,9 @@ function head(d) {
       <div><small>Sent, last 7 days</small><b>${c.sent7}</b></div>
       <div><small>Sent, last 30 days</small><b>${c.sent30}</b></div>
       <div class="${c.failed30 ? 'is-bad' : ''}"><small>Failed, 30 days</small><b>${c.failed30}</b></div>
-      <div><small>Control group, 30 days</small><b>${c.holdout30}</b></div>
+      <div class="wf-cg"><small>Control group, 30 days</small><b>${c.holdout30}</b>
+        <span class="wf-seg wf-seg-mini" role="group" aria-label="Control group size">${[[0, 'Off'], [10, '10%'], [20, '20%']].map(([v, t]) => `<button type="button" class="wf-chip ${Number(a.holdout) === v ? 'on' : ''}" data-wf="holdout" data-v="${v}" aria-pressed="${Number(a.holdout) === v}" ${dis()}>${t}</button>`).join('')}</span>
+        <em>Share of new leads that get no quote follow-ups, to measure what the messages add.</em></div>
     </div>`;
 }
 
@@ -592,6 +594,7 @@ function onClick(e) {
     if (t.dataset.v === d.channel) return;
     return void act('chan', () => put({ texts: t.dataset.v }));
   }
+  if (a === 'holdout') { if (Number(t.dataset.v) === Number(d.automation.holdout)) return; return void act('holdout', () => put({ holdout: Number(t.dataset.v) })); }
   if (a === 'qmode') { if (t.dataset.v === d.automation.quoteMode) return; return void act('qmode', () => put({ quoteMode: t.dataset.v })); }
   if (a === 'step') { const cur = findStep(d, t.dataset.ev); return void act('step', () => put({ disabled: { [t.dataset.ev]: !cur.disabled } })); }
   if (a === 'tpl-save') { const ev = t.dataset.ev; const v = (W.drafts[ev] ?? findStep(d, ev).template ?? '').trim(); return void act('tpl', async () => { const r = await put({ templates: { [ev]: v === findStep(d, ev).defaultTemplate ? '' : v } }); delete W.drafts[ev]; W.flash = { kind: 'good', text: 'Message saved.' }; return r; }); }

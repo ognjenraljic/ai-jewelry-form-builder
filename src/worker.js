@@ -2657,7 +2657,8 @@ function rowShow(r, dl, now) {
   if (ok('sms')) return { key: 'delivered', text: 'Text delivered' };
   if (dl?.sms?.status === 'opt_out') return { key: 'skipped', text: 'Text blocked: opted out' };
   // GHL za mejl često ostane na "sent" (bez potvrde isporuke): to je i dalje više od "Ran in GHL" (29.11.2026).
-  const sentish = (k) => dl?.[k] && ['sent', 'pending', 'queued', 'scheduled'].includes(dl[k].status);
+  // "unknown": poruka postoji u GHL razgovoru (GHL ju je poslao), samo bez poznatog stanja isporuke.
+  const sentish = (k) => dl?.[k] && ['sent', 'pending', 'queued', 'scheduled', 'unknown'].includes(dl[k].status);
   if (sentish('sms') && sentish('email')) return { key: 'sent', text: 'Text and email sent' };
   if (sentish('email')) return { key: 'sent', text: 'Email sent' };
   if (sentish('sms')) return { key: 'sent', text: 'Text sent' };
@@ -2685,7 +2686,7 @@ function rowTimeline(r, dl, now, by) {
   if (r.acked_at) add('GHL workflow ran', r.acked_at, 'ok');
   else if (age > NOACK_MS) add('No confirmation from GHL', null, 'warn');
   else add('Waiting for the GHL workflow', null, 'wait');
-  const w = { delivered: 'delivered', read: 'delivered', opened: 'delivered', clicked: 'delivered', failed: 'failed', undelivered: 'not delivered', bounced: 'bounced', pending: 'sent, not confirmed yet', sent: 'sent, not confirmed yet', queued: 'sent, not confirmed yet', scheduled: 'scheduled', opt_out: 'blocked, customer opted out', unknown: 'status unknown' };
+  const w = { delivered: 'delivered', read: 'delivered', opened: 'delivered', clicked: 'delivered', failed: 'failed', undelivered: 'not delivered', bounced: 'bounced', pending: 'sent, not confirmed yet', sent: 'sent, not confirmed yet', queued: 'sent, not confirmed yet', scheduled: 'scheduled', opt_out: 'blocked, customer opted out', unknown: 'sent, not confirmed yet' };
   for (const [k, name] of [['email', 'Email'], ['sms', 'Text']]) {
     const x = dl?.[k];
     if (!x) continue;
