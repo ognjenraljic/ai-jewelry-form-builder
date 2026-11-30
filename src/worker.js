@@ -3032,7 +3032,7 @@ async function flowSummaries(env, client, d, st, rows, now = Date.now()) {
     const next = pendingFlowJobs(jobsBy.get(r.id) || [], mine, st, ch, now)[0];
     const qs = parseJson(r.quotes);
     const status = r.status || 'new';
-    const stop = next ? '' : !st.on ? 'Automations off' : status === 'won' ? 'Stopped: Won' : status === 'lost' ? 'Stopped: Lost' : parseJson(r.deposit).paidAt ? 'Stopped: deposit paid'
+    const stop = next ? '' : !st.on ? 'Automations off' : status === 'won' ? 'Stopped: Won' : status === 'lost' ? 'Stopped: Lost' : r.order_no ? 'Stopped: order placed' : parseJson(r.deposit).paidAt ? 'Stopped: deposit paid'
       : qs.sent?.at && Number(parseJson(r.page).repliedAt) > Number(qs.sent.at) ? 'Stopped: customer replied' : '';
     out.set(r.id, { ...c, tz: bookingSettings(d.booking).tz, stop, last: last ? { ev: last.ev, step: STEP_INFO[last.ev]?.name || last.ev, at: last.at, failed: last.status === 'failed' } : null, next: next ? { ev: next.ev, step: STEP_INFO[next.ev]?.name || next.ev, at: next.sendAt } : null });
   }
@@ -3047,7 +3047,7 @@ async function leadFlow(env, client, leadId, now = Date.now()) {
     env.DB.prepare(`SELECT l.*, f.data AS form_data, c.name AS client_name, c.data AS client_data FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.id = ? AND f.client_id = ?`).bind(leadId, client.id).first(),
     env.DB.prepare(`SELECT e.id, e.ev, e.tag, e.at, e.status, e.error, e.tries, e.channel, e.target, e.body, e.acked_at, e.ext_id, e.delivery, e.lead_id, e.appt_id, l.name, l.email, l.lead_no, l.phone, l.consent, json_extract(l.quotes, '$.sent.by') AS qby
       FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id WHERE e.client_id = ? AND e.lead_id = ? AND e.ev != 'test' ORDER BY e.at DESC LIMIT 80`).bind(client.id, leadId).all().then((r) => r.results),
-    env.DB.prepare(`SELECT 1 AS x FROM appointments WHERE lead_id = ? AND status IN ('booked', 'done') LIMIT 1`).bind(leadId).first(),
+    env.DB.prepare(`SELECT 1 AS x FROM appointments WHERE lead_id = ? AND ${APPT_HELD} LIMIT 1`).bind(leadId).first(),
     st.on ? ghlConfig(env, client) : null,
     st.on && st.texts === 'quo' ? quoConfig(env, client) : null,
   ]);
@@ -3067,7 +3067,7 @@ async function leadFlow(env, client, leadId, now = Date.now()) {
   const status = row.status || 'new';
   // Zašto poruke za ponudu staju (ako staju).
   const stop = row.archived_at ? 'Archived' : !st.on ? 'Automations are off' : st.offer === false ? 'Quote follow-ups are turned off' : status === 'won' ? 'Stopped: marked Won' : status === 'lost' ? 'Stopped: marked Lost'
-    : paid ? 'Stopped: deposit paid' : replied ? 'Stopped: customer replied' : booked ? 'Stopped: customer booked' : '';
+    : row.order_no ? 'Stopped: order placed' : paid ? 'Stopped: deposit paid' : replied ? 'Stopped: customer replied' : booked ? 'Stopped: customer booked' : '';
   let jobs = [];
   if (st.on && (conf || quo)) jobs = (await collectAutoJobs(env, client, d, st, now, [leadId])).jobs;
   const pending = pendingFlowJobs(jobs, evRows, st, ch, now);
@@ -5194,6 +5194,13 @@ async function ghlAck(env, client, pl, note) {
   return json({ ok: true, ack: true });
 }
 
+// Kupac je već kupio (Won, narudžba ili plaćen depozit): prodajne poruke (podsjetnici na ponudu, "Done, no deposit") više ne idu.
+// 1.12.2026, L-0270: "24 h left" otišla kupcu koji je na terminu naručio komad (Ognjen: "označeno je već da je krenula izrada").
+const isBuyer = (r) => !!r && (r.status === 'won' || !!r.order_no || !!parseJson(r.deposit).paidAt);
+// Termin koji drži ponudu: zakazan, obavljen, ili otkazan tek POSLIJE svog vremena (čišćenje kalendara u GHL-u poslije posjete,
+// a ne pravo otkazivanje; isto pravilo kao appt_cancelled u automations.js). No-show ne zaustavlja podsjetnike.
+const APPT_HELD = `(status IN ('booked', 'done') OR (status = 'cancelled' AND updated_at >= start_at))`;
+
 async function autoSweep(env, now = Date.now()) {
   const clients = (await env.DB.prepare(`SELECT id, name, data FROM clients WHERE json_extract(data, '$.automation.on') = 1
       OR (json_extract(data, '$.automation') IS NULL AND json_extract(data, '$.ghl.enabled') = 1 AND json_extract(data, '$.ghl.auto.on') = 1)`).all()).results;
@@ -5216,10 +5223,10 @@ async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
   const since = st.since;
   // Ponuda (napuštena ponuda, A1-A5).
   if (st.offer) {
-    const rows = (await env.DB.prepare(`${SEL}${only} AND COALESCE(l.status, 'new') NOT IN ('won', 'lost') AND l.page_key IS NOT NULL
+    const rows = (await env.DB.prepare(`${SEL}${only} AND COALESCE(l.status, 'new') NOT IN ('won', 'lost') AND l.order_no IS NULL AND l.page_key IS NOT NULL
         AND (l.created_at > ? OR json_extract(l.quotes, '$.picked.at') > ? OR json_extract(l.quotes, '$.refresh.at') > ?) ORDER BY l.created_at DESC LIMIT 400`)
       .bind(client.id, ...onlyArg, now - 20 * 864e5, now - 20 * 864e5, now - 5 * 864e5).all()).results;
-    const withAppt = new Set((await env.DB.prepare(`SELECT DISTINCT lead_id FROM appointments WHERE client_id = ? AND status IN ('booked', 'done')`).bind(client.id).all()).results.map((r) => r.lead_id));
+    const withAppt = new Set((await env.DB.prepare(`SELECT DISTINCT lead_id FROM appointments WHERE client_id = ? AND ${APPT_HELD}`).bind(client.id).all()).results.map((r) => r.lead_id));
     for (const r of rows) {
       leads.set(r.id, r);
       const pg = parseJson(r.page);
@@ -5246,7 +5253,7 @@ async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
       if (!r) { r = await env.DB.prepare(`${SEL} AND l.id = ?`).bind(client.id, a.lead_id).first(); if (!r) continue; leads.set(r.id, r); }
       const evs = apptEvents({ id: a.id, kind: a.kind, start: a.start_at, end: a.end_at, created: a.created_at, updated: a.updated_at, status: a.status, replaced: !!a.replaced },
         // "Done, no deposit" ne ide kupcu koji već ima narudžbu ili je Won (30.11.2026: L-0267 dobio "Picked up" pa "Done, no deposit").
-        !!parseJson(r.deposit).paidAt || !!r.order_no || r.status === 'won');
+        isBuyer(r));
       for (const e of evs) jobs.push({ ...e, lead: r.id, appt: a, tz: storeTz });
     }
   }
@@ -5305,6 +5312,14 @@ async function deliverAuto(env, client, c, r, j, now) {
   const f = ghlFetch(env);
   const [tag, group] = EVENTS[j.ev];
   const viaQuo = !!quo && !!DEFAULT_TEMPLATES[j.ev];
+  // Svježe stanje tik prije slanja (sweep je skupio poslove na početku kruga): Won, narudžba ili depozit u međuvremenu = prodajna poruka ne ide.
+  // Prva ponuda (Approve & send) i interni "Metal moved" nisu prodajni podsjetnik i ne prolaze ovu provjeru.
+  if ((group === 'offer' && j.ev !== 'quote_ready' && j.ev !== 'refresh_moved') || j.ev === 'appt_showed') {
+    const now2 = await env.DB.prepare('SELECT status, order_no, deposit, archived_at FROM leads WHERE id = ?').bind(j.lead).first();
+    if (!now2 || now2.archived_at || now2.status === 'lost' || isBuyer(now2)) {
+      return { status: 'skipped', error: !now2 || now2.archived_at ? 'the lead is archived' : now2.status === 'lost' ? 'the lead is marked Lost' : 'the customer already ordered (Won, order or deposit), so sales follow-ups stop' };
+    }
+  }
   // Kontrolna grupa: samo ponude (ne i prva ponuda, koju kupac mora dobiti); zapis ostaje da se vidi koliko poruka nije poslato.
   const hold = group === 'offer' && j.ev !== 'refresh_moved' && j.ev !== 'quote_ready' && inHoldout(j.lead, st.holdout);
   const lock = await env.DB.prepare(`INSERT INTO ghl_events (id, client_id, lead_id, appt_id, ev, tag, at, status, tries, channel) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)

@@ -9,7 +9,7 @@ JewelryLead knows where every customer stands, so **JewelryLead decides when eac
 - The tag is removed first and then added, so the workflow runs again when the same customer gets the same tag a second time (for example a second appointment).
 - The same event is never sent twice. The portal shows the last 40 events (Forms → GoHighLevel → Automations).
 - Quote and review messages go out only during the day, by the customer's own clock (10 am to 7 pm; the last reminders 9 am to 9 pm). The customer's browser sends their time zone when they click or book, and it is saved on the contact. Appointment reminders go out exactly on time.
-- Quote follow-ups stop on their own after a deposit, a booking, Won or Lost, or archiving.
+- Quote follow-ups stop on their own after a deposit, a booking (also once the visit has happened, even if the calendar event is later cleaned up in GHL), Won, an order, Lost, or archiving. The state is checked again right before each text goes out.
 - **Control group:** 10% of leads get no quote follow-ups (switch in the portal). This is the only way to know whether the messages actually bring in deposits.
 - Turning it on counts from that moment: older leads do not get messages they "missed".
 
