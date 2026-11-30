@@ -1440,7 +1440,13 @@ button.dbar.future { opacity: .35; cursor: default; }
 .nt-cat { display: block; margin-bottom: 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ntc); }
 .nt-float { position: fixed; z-index: 80; bottom: 84px; right: 18px; width: 340px; max-height: calc(100vh - 120px); overflow: auto; display: grid; gap: 8px; }
 .nt-float[hidden] { display: none; }
-.ntf { position: relative; display: flex; align-items: flex-start; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--ntc) 45%, var(--line)); background: color-mix(in srgb, var(--ntc) 9%, var(--panel)); box-shadow: 0 14px 36px rgba(0,0,0,.42), inset 3px 0 0 var(--ntc); animation: ntf-in .28s ease; }
+/* Iskačuće obavještenje (30.11.2026, Ognjen): staklo bez ivice, sjenka u boji kategorije. */
+.ntf { position: relative; display: flex; align-items: flex-start; border-radius: 16px; border: 0;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ntc) 26%, rgb(20 24 26 / .62)), color-mix(in srgb, var(--ntc) 10%, rgb(14 17 19 / .55)));
+  backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: 0 18px 44px -10px color-mix(in srgb, var(--ntc) 55%, transparent), 0 6px 18px rgba(0,0,0,.35), inset 0 1px 0 rgb(255 255 255 / .08);
+}
+.ntf.is-in { animation: ntf-in .28s ease; }
 .ntf-body { flex: 1; min-width: 0; background: none; border: 0; padding: 11px 6px 11px 14px; color: var(--ink-soft); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; cursor: pointer; }
 .ntf-body small { display: block; margin-bottom: 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ntc); }
 .ntf-body b { color: var(--ink); }
@@ -2152,3 +2158,82 @@ button.pill.to-approve:hover { background: rgba(240, 162, 59, .26); }
   .pa-fab { right: max(16px, calc(env(safe-area-inset-right) + 12px)); bottom: max(16px, calc(env(safe-area-inset-bottom) + 12px)); }
 }
 .ntf-foot { background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 3px 8px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+/* Grupisani upiti istog kupca (30.11.2026): traka ispod najnovijeg upita, otvara starije kartice. */
+.lead-gen { margin: -6px 0 18px; }
+.lead-gen > summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: 14px; background: var(--surface-2); color: var(--ink-soft); font-size: 13.5px; font-weight: 600; cursor: pointer; user-select: none; transition: background .15s, color .15s; }
+.lead-gen > summary::-webkit-details-marker { display: none; }
+.lead-gen > summary:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); }
+.lead-gen > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lead-gen > summary b { min-width: 24px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, var(--surface)); color: var(--ink); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.lead-gen > summary i { margin-left: auto; width: 9px; height: 9px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); transition: transform .2s; }
+.lead-gen[open] > summary i { transform: rotate(-135deg) translate(-2px, -2px); }
+.lead-gen-list { margin-top: 12px; animation: gen-in .25s ease; }
+.lead-gen-list .lead { margin-bottom: 12px; }
+@keyframes gen-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .lead-gen-list { animation: none; } .lead-gen > summary i { transition: none; } }
+
+/* Bookings (30.11.2026): lijevo kartice i AI potrošnja, desno kalendar termina. */
+.bk-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 22px; }
+.bk-split .stats { grid-template-columns: repeat(2, 1fr); margin-bottom: 14px; }
+.bk-split .usage { margin: 0; }
+.bkc { --studio: #b38cff; --online: #35d0c4; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px; position: relative; }
+.bkc-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.bkc-head h2 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: 24px; color: var(--ink); }
+.bkc-count { color: var(--ink-faint); font-size: 12.5px; }
+.bkc-nav { margin-left: auto; display: flex; gap: 6px; }
+.bkc-btn { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line-strong); background: none; color: var(--ink-soft); cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; }
+.bkc-btn:hover { color: var(--ink); border-color: var(--ink-faint); }
+.bkc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bkc-wd { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 6px; }
+.bkc-wd span { text-align: center; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-faint); }
+.bkc-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.bkc-d { position: relative; min-height: 74px; padding: 6px 4px; border-radius: 10px; background: var(--surface-2); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bkc-d.out { background: none; }
+.bkc-d.past { opacity: .55; }
+.bkc-d.today { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.bkc-d.today .bkc-n { color: var(--accent); }
+.bkc-d.has { cursor: default; }
+.bkc-n { font-size: 12px; font-weight: 600; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.bkc-as { display: grid; gap: 3px; min-width: 0; }
+.bkc-a { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 2px 3px; border: 0; border-radius: 6px; font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: -.01em; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.bkc-a svg { width: 12px; height: 12px; }
+.bkc-a span { overflow: hidden; text-overflow: ellipsis; }
+.bkc-a svg { flex: none; }
+.bkc-a.studio { color: var(--studio); background: color-mix(in srgb, var(--studio) 16%, transparent); }
+.bkc-a.online { color: var(--online); background: color-mix(in srgb, var(--online) 16%, transparent); }
+.bkc-a.st-done, .bkc-row.st-done { opacity: .7; }
+.bkc-a.st-noshow, .bkc-row.st-noshow { opacity: .55; text-decoration: line-through; }
+.bkc-more { font-size: 11px; font-weight: 600; color: var(--ink-faint); padding-left: 4px; }
+.bkc-pop { position: absolute; z-index: 20; left: 50%; top: calc(100% + 6px); transform: translateX(-50%) translateY(4px); width: 250px; padding: 10px; border-radius: 14px; background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 18px 40px rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; display: grid; gap: 4px; }
+.bkc-pop > b { font-size: 12px; color: var(--ink); padding: 0 4px 4px; }
+.bkc-d:hover .bkc-pop, .bkc-d:focus-within .bkc-pop { opacity: 1; pointer-events: auto; transform: translateX(-50%); }
+.bkc-grid .bkc-d:nth-child(7n + 1) .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 2) .bkc-pop { left: 0; transform: translateY(4px); }
+.bkc-grid .bkc-d:nth-child(7n + 1):hover .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 2):hover .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 1):focus-within .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 2):focus-within .bkc-pop { transform: none; }
+.bkc-grid .bkc-d:nth-child(7n) .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 6) .bkc-pop { left: auto; right: 0; transform: translateY(4px); }
+.bkc-grid .bkc-d:nth-child(7n):hover .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 6):hover .bkc-pop, .bkc-grid .bkc-d:nth-child(7n):focus-within .bkc-pop, .bkc-grid .bkc-d:nth-child(7n + 6):focus-within .bkc-pop { transform: none; }
+.bkc-row { display: grid; grid-template-columns: 18px auto 1fr; grid-template-areas: "i t n" "i h h"; column-gap: 7px; align-items: center; padding: 6px 6px; border: 0; border-radius: 9px; background: none; color: var(--ink-soft); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.bkc-row:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.bkc-row i { grid-area: i; display: grid; place-items: center; }
+.bkc-row.studio i { color: var(--studio); }
+.bkc-row.online i { color: var(--online); }
+.bkc-row .t { grid-area: t; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.bkc-row .n { grid-area: n; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.bkc-row .h { grid-area: h; font-size: 11.5px; color: var(--ink-faint); }
+.bkc-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: 12px; color: var(--ink-soft); }
+.bkc-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bkc-legend .studio svg { color: var(--studio); }
+.bkc-legend .online svg { color: var(--online); }
+.bkc-legend .tz { margin-left: auto; color: var(--ink-faint); }
+.ap.flash { animation: ap-flash 1.4s ease; }
+@keyframes ap-flash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (max-width: 980px) { .bk-split { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .bkc-d { min-height: 54px; padding: 4px; } .bkc-a span { display: none; } .bkc-pop { width: 220px; } }
+@media (prefers-reduced-motion: reduce) { .bkc-pop { transition: none; } .ap.flash { animation: none; } }
+
+/* Slika koja se nije učitala (30.11.2026): poruka i ponovni pokušaj umjesto crnog kvadrata. */
+.img-broken { position: relative; }
+.img-broken img { opacity: 0; }
+.img-fail { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 8px; text-align: center; font-size: 12px; color: var(--ink-faint); }
+.thumbs .img-fail { font-size: 10px; gap: 4px; }
+.thumbs .img-fail .btn { padding: 2px 6px; font-size: 10px; }

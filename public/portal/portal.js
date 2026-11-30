@@ -18,7 +18,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const safe = (fn) => { try { return fn(); } catch { return null; } };
 
 const STATUSES = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
-const P = { me: null, bookings: null, leads: [], tab: 'leads', form: '', piece: '', pieces: {}, video: '', videoModels: [], status: '', q: '', next: null, counts: {}, days: {}, day: '', range: 'last14', shift: 0, loadingMore: false, loading: false, loadError: '', onboardingFlow: false, tag: '', budget: '', archivedView: false, archivedCount: 0, tagCounts: {}, budgets: {}, calView: safe(() => localStorage.getItem('jl_cal_view') === '1') || false, stats: null, statsPeriod: 'month', notif: null, flow: {}, mi: {} };
+const P = { me: null, bookings: null, leads: [], tab: 'leads', form: '', piece: '', pieces: {}, video: '', videoModels: [], status: '', q: '', next: null, counts: {}, days: {}, day: '', range: 'last14', shift: 0, loadingMore: false, loading: false, loadError: '', onboardingFlow: false, tag: '', budget: '', archivedView: false, archivedCount: 0, tagCounts: {}, budgets: {}, calView: safe(() => localStorage.getItem('jl_cal_view') === '1') || false, stats: null, statsPeriod: 'month', notif: null, flow: {}, mi: {}, groups: new Map(), genOpen: new Set(), bkMonth: 0 };
 // Vrijeme radnje za sva vremena u portalu (29.11.2026: "da to bude njihov local time"); bez zone = zona pregledača.
 const tzOf = () => P.me?.tz || '';
 const stz = (t, o, fn = 'toLocaleString') => { const tz = tzOf(); try { return new Date(t)[fn]('en-US', tz ? { ...o, timeZone: tz } : o); } catch { return new Date(t)[fn]('en-US', o); } };
@@ -851,6 +851,53 @@ function bookingClicksView() {
 const apptWhen = (t, o = {}) => { const tz = P.bookings?.booking?.tz; try { return new Date(t).toLocaleString('en-US', { timeZone: tz || undefined, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...o }); } catch { return when(t); } };
 const apptDay = (t) => apptWhen(t, { hour: undefined, minute: undefined, weekday: 'long', month: 'long' });
 const APPT_ST = { booked: 'Booked', done: 'Done', noshow: 'No-show', cancelled: 'Cancelled' };
+// Kalendar termina u Bookings (30.11.2026, Ognjen): desna polovina gornjeg dijela, mjesec po danima,
+// ikonica za posjetu studiju i za online; prelaz mišem pokaže sve termine tog dana, klik vodi do termina u listi.
+const IC_STUDIO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13.5V20h14v-6.5"/><path d="M10 20v-4h4v4"/></svg>';
+const IC_ONLINE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>';
+function bookingCalendar() {
+  const b = P.bookings;
+  if (!b) return '<aside class="bkc" aria-busy="true"><p class="empty" role="status">Loading calendar…</p></aside>';
+  const tz = b.booking?.tz || undefined;
+  const ymd = (t) => { try { return new Date(t).toLocaleDateString('en-CA', { timeZone: tz }); } catch { return new Date(t).toISOString().slice(0, 10); } };
+  const today = ymd(Date.now());
+  const [ty, tm] = today.split('-').map(Number);
+  const first = new Date(Date.UTC(ty, tm - 1 + (P.bkMonth || 0), 1));
+  const y = first.getUTCFullYear(), m = first.getUTCMonth();
+  const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const lead = (first.getUTCDay() + 6) % 7;   // ponedjeljak prvi
+  const byDay = {};
+  for (const a of b.appointments || []) {
+    if (a.status === 'cancelled') continue;
+    (byDay[ymd(a.start)] ||= []).push(a);
+  }
+  Object.values(byDay).forEach((l) => l.sort((p, q) => p.start - q.start));
+  const tm12 = (t) => apptWhen(t, { weekday: undefined, month: undefined, day: undefined });
+  const kindOf = (a) => (a.kind === 'online' ? 'online' : 'studio');
+  const howOf = (a) => (a.kind === 'online' ? (a.via === 'video' ? 'Video call' : 'Phone call') : a.purpose === 'mold' ? 'Studio · mold' : a.purpose === 'pickup' ? 'Studio · pick up' : 'Studio visit');
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<div class="bkc-d out" aria-hidden="true"></div>');
+  let monthCount = 0;
+  for (let d = 1; d <= days; d++) {
+    const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const list = byDay[key] || [];
+    monthCount += list.length;
+    const past = key < today;
+    const chips = list.slice(0, 2).map((a) => `<button type="button" class="bkc-a ${kindOf(a)} st-${esc(a.status)}" data-bkc-go="${esc(a.id)}" aria-label="${esc(`${howOf(a)}, ${tm12(a.start)}, ${a.name}`)}">${kindOf(a) === 'online' ? IC_ONLINE : IC_STUDIO}<span>${esc(tm12(a.start).replace(':00', '').replace(/\s?([AP])M$/i, (_, x) => x.toLowerCase()))}</span></button>`).join('');
+    const more = list.length > 2 ? `<span class="bkc-more">+${list.length - 2}</span>` : '';
+    const pop = list.length ? `<div class="bkc-pop" role="tooltip"><b>${esc(new Date(Date.UTC(y, m, d)).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }))}</b>${list.map((a) => `<button type="button" class="bkc-row ${kindOf(a)} st-${esc(a.status)}" data-bkc-go="${esc(a.id)}"><i>${kindOf(a) === 'online' ? IC_ONLINE : IC_STUDIO}</i><span class="t">${esc(tm12(a.start))}</span><span class="n">${esc(a.name)}</span><span class="h">${esc(howOf(a))}${a.status !== 'booked' ? ` · ${esc(APPT_ST[a.status] || a.status)}` : ''}</span></button>`).join('')}</div>` : '';
+    cells.push(`<div class="bkc-d${key === today ? ' today' : ''}${past ? ' past' : ''}${list.length ? ' has' : ''}" ${list.length ? 'tabindex="0"' : ''}><span class="bkc-n">${d}</span><div class="bkc-as">${chips}${more}</div>${pop}</div>`);
+  }
+  while (cells.length % 7) cells.push('<div class="bkc-d out" aria-hidden="true"></div>');
+  const title = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return `<aside class="bkc" aria-label="Appointments calendar">
+    <div class="bkc-head"><h2>${esc(title)}</h2><span class="bkc-count">${monthCount ? `${monthCount} appointment${monthCount === 1 ? '' : 's'}` : 'No appointments'}</span>
+      <div class="bkc-nav"><button type="button" class="bkc-btn" data-bk-month="-1" aria-label="Previous month">${CHEV[0]}</button>${P.bkMonth ? '<button type="button" class="bkc-btn txt" data-bk-month="0">Today</button>' : ''}<button type="button" class="bkc-btn" data-bk-month="1" aria-label="Next month">${CHEV[1]}</button></div></div>
+    <div class="bkc-wd" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<span>${x}</span>`).join('')}</div>
+    <div class="bkc-grid">${cells.join('')}</div>
+    <div class="bkc-legend"><span class="studio">${IC_STUDIO}Studio visit</span><span class="online">${IC_ONLINE}Online consultation</span>${b.booking?.tzLabel ? `<span class="tz">Times in ${esc(b.booking.tzLabel)}</span>` : ''}</div>
+  </aside>`;
+}
 function bookingsView() {
   const b = P.bookings;
   if (!b) return '<p class="empty" role="status">Loading bookings…</p>';
@@ -972,6 +1019,33 @@ app.addEventListener('change', (e) => {
 });
 app.addEventListener('input', (e) => { if (e.target.closest?.('[data-bk-set]')) P.bkDirty = true; });
 app.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-bk-set]')) P.bkSetOpen = e.target.open; }, true);
+// Slika koja se ne učita (30.11.2026: crni kvadrat umjesto rendera i prazne sličice inspiracije) ne ostaje crna:
+// okvir kaže da se nije učitala i nudi ponovni pokušaj; greška ide u konzolu sa adresom radi dijagnoze.
+app.addEventListener('error', (e) => {
+  const img = e.target;
+  if (img?.tagName !== 'IMG' || !img.closest('.shot, .thumbs, .bk-img')) return;
+  const box = img.closest('.shot') || img.closest('figure') || img.parentElement;
+  if (!box || box.classList.contains('img-broken')) return;
+  console.warn('[portal] image failed', img.currentSrc || img.src);
+  box.classList.add('img-broken');
+  box.insertAdjacentHTML('beforeend', `<span class="img-fail" role="status">Picture didn't load<button type="button" class="btn small ghost" data-img-retry>Try again</button></span>`);
+}, true);
+app.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-img-retry]');
+  if (!b) return;
+  e.stopPropagation();
+  const box = b.closest('.img-broken');
+  const img = box?.querySelector('img');
+  if (!img) return;
+  box.classList.remove('img-broken');
+  b.parentElement.remove();
+  const u = new URL(img.getAttribute('src'), location.href);
+  u.searchParams.set('r', Date.now().toString(36));
+  img.loading = 'eager';
+  img.src = u.pathname + u.search;
+}, true);
+// Traka "See other generations" ostaje otvorena kroz ponovna crtanja liste.
+app.addEventListener('toggle', (e) => { const id = e.target.dataset?.gen; if (id) { if (e.target.open) P.genOpen.add(id); else P.genOpen.delete(id); } }, true);
 async function setApptStatus(id, status) {
   if (status === 'cancelled' && !(await JLUI.confirm('Cancel this appointment? It is cancelled in GoHighLevel too. Let the customer know.'))) return;
   try { await api(`/api/portal/appointments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status }), json: true }); await loadBookings(); render(); }
@@ -1481,7 +1555,7 @@ function render() {
     <main class="wrap ${P.tab === 'leads' || P.tab === 'chatbot' || P.tab === 'calculator' ? 'wide' : P.tab === 'workflows' ? 'midwide' : ''}">
       ${portalTabs()}
       ${bookingAlert()}
-      ${P.tab === 'stats' || P.tab === 'notifications' || P.tab === 'chatbot' || P.tab === 'metals' || P.tab === 'workflows' || P.tab === 'calculator' ? '' : `<div class="stats">
+      ${P.tab === 'bookings' ? '<div class="bk-split"><div class="bk-left">' : ''}${P.tab === 'stats' || P.tab === 'notifications' || P.tab === 'chatbot' || P.tab === 'metals' || P.tab === 'workflows' || P.tab === 'calculator' ? '' : `<div class="stats">
         <div class="stat">Leads<b>${stats.leads}</b></div>
         <div class="stat">Last 30 days<b>${stats.recent}</b></div>
         <div class="stat">AI renders<b>${stats.renders}</b></div>
@@ -1490,7 +1564,7 @@ function render() {
         <div class="stat">Avg video time<b>${secs(stats.filmMs)}</b></div>
         ${speedTile(P.me.speed)}
       </div>
-      ${P.tab === 'leads' ? '' : usageView()}`}
+      ${P.tab === 'leads' ? '' : usageView()}`}${P.tab === 'bookings' ? `</div>${bookingCalendar()}</div>` : ''}
       ${P.me.onboarding?.status === 'submitted' || P.me.onboarding?.status === 'building' ? `<div class="ob-sent"><b>Thank you, we have your answers.</b> We are building your form now and it will appear under Forms. Your leads will show up here as soon as customers use it.</div>` : ''}
       ${P.tab === 'leads' ? leadsView() : P.tab === 'pricing' ? pricingView() : P.tab === 'bookings' ? bookingsView() : P.tab === 'stats' ? statsView() : P.tab === 'notifications' ? notifView() : P.tab === 'chatbot' ? chatbotView() : P.tab === 'metals' ? metalsView() : P.tab === 'workflows' ? workflowsView() : P.tab === 'calculator' ? '' : formsView()}
       ${P.tab === 'calculator' ? '' : '<p class="note">Want to change a form, add styles or questions? Contact your JewelryLead team.</p>'}
@@ -1561,10 +1635,14 @@ function leadsView(resultsOnly = false) {
   const list = P.form ? P.leads.filter((l) => l.formId === P.form) : P.leads;
   const perDay = dayCounts(list);
   let lastDay = '';
-  const cards = P.loading && !P.leads?.length ? '<p class="empty" role="status">Loading leads…</p>' : P.loadError ? `<p class="empty" role="alert">${esc(P.loadError)} <button class="btn" data-act="retry-leads">Try again</button></p>` : list.map((l) => {
-    const k = dayKey(l.created_at);
-    const head = k !== lastDay ? `<h3 class="day-head"><span>${esc(dayTitle(k))}</span><b>${perDay[k] || 1} lead${(perDay[k] || 1) === 1 ? '' : 's'}</b></h3>` : '';
-    lastDay = k;
+  // Isti kupac (isti mejl, bez mejla isti telefon) = jedna kartica sa najnovijim upitom; stariji upiti se otvaraju
+  // ispod nje trakom "See other generations from this lead (N)" (30.11.2026, Ognjen).
+  const gkey = (l) => String(l.email || '').trim().toLowerCase() || String(l.phone || '').replace(/\D/g, '') || l.id;
+  const byKey = new Map();
+  for (const l of list) { const k = gkey(l); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(l); }
+  P.groups = new Map([...byKey.values()].map((g) => [g[0].id, g.slice(1)]));
+  const prim = [...byKey.values()].map((g) => g[0]);
+  const cardHtml = (l) => {
     const last = l.renders[l.renders.length - 1];
     const photos = l.photos.map((p) => `<figure><img src="${media(p.key)}" alt="${esc(p.label)}" width="64" height="64" loading="lazy" data-zoom tabindex="0" /><figcaption>${esc(p.label)}</figcaption></figure>`).join('');
     // Izmjene koje je kupac tražio: sličica nosi broj, a cijeli tekst stoji ispod (ranije se vidio samo početak).
@@ -1572,8 +1650,7 @@ function leadsView(resultsOnly = false) {
     // Renderi su u slideru u lijevoj koloni (29.11.2026); ovdje ostaju samo fotografije kupca.
     const changes = l.renders.map((r, k) => (k && r.tweak ? `<li><b>Change ${k}</b>${esc(r.tweak)}</li>` : '')).join('');
     const sel = `<select class="status-sel s-${esc(l.status)}" data-lead-status="${esc(l.id)}" aria-label="Status of ${esc(l.name)}" ${readOnly() ? 'disabled title="Admin view is read-only. The client changes the status in their own portal."' : ''}>${STATUSES.map(([v, t]) => `<option value="${v}" ${l.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-    return `${head}
-      <article class="lead has-calc${P.busy ? ' busy' : ''}" data-lead-id="${esc(l.id)}" data-find="${esc([l.name, l.email, l.phone, l.ref, l.ref?.replace(/^L-0*/, ''), l.order?.no].filter(Boolean).join(' ').toLowerCase())}">
+    return `<article class="lead has-calc${P.busy ? ' busy' : ''}" data-lead-id="${esc(l.id)}" data-find="${esc([l.name, l.email, l.phone, l.ref, l.ref?.replace(/^L-0*/, ''), l.order?.no].filter(Boolean).join(' ').toLowerCase())}">
         <div class="shot-col">${mediaBox(l)}${pageBox(l)}</div>
         <div>
           ${leadHead(l, sel)}
@@ -1590,6 +1667,15 @@ function leadsView(resultsOnly = false) {
         </div>
         ${calcView(l)}
       </article>`;
+  };
+  const cards = P.loading && !P.leads?.length ? '<p class="empty" role="status">Loading leads…</p>' : P.loadError ? `<p class="empty" role="alert">${esc(P.loadError)} <button class="btn" data-act="retry-leads">Try again</button></p>` : prim.map((l) => {
+
+    const k = dayKey(l.created_at);
+    const head = k !== lastDay ? `<h3 class="day-head"><span>${esc(dayTitle(k))}</span><b>${perDay[k] || 1} lead${(perDay[k] || 1) === 1 ? '' : 's'}</b></h3>` : '';
+    lastDay = k;
+    const rest = (P.groups.get(l.id) || []);
+    const gen = rest.length ? `<details class="lead-gen" data-gen="${esc(l.id)}" ${P.genOpen.has(l.id) ? 'open' : ''}><summary><span>See other generations from this lead</span><b>${rest.length}</b><i aria-hidden="true"></i></summary><div class="lead-gen-list">${rest.map(cardHtml).join('')}</div></details>` : '';
+    return `${head}${cardHtml(l)}${gen}`;
   }).join('') || `<p class="empty">${P.archivedView ? 'No archived leads.' : P.day ? `No leads on ${esc(dayTitle(P.day))}.` : 'No leads match.'}</p>`;
   const more = P.next && !P.loading && !P.loadError ? `<div class="more"><button class="btn" data-act="more" ${P.loadingMore ? 'disabled' : ''}>${P.loadingMore ? 'Loading…' : 'Show older leads'}</button></div>` : '';
   // Traka ostaje i kad izabrani dan nema leadova, da se može izabrati drugi dan ili "All days".
@@ -2130,6 +2216,8 @@ app.addEventListener('click', async (e) => {
   if (t.dataset.act === 'see-bookings') { P.tab = 'bookings'; render(); openBookings(); return; }
   if (t.dataset.act === 'bk-save') { saveBooking(); return; }
   if (t.dataset.leadChat) { openTranscript(t.dataset.leadChat, t.dataset.leadName || ''); return; }
+  if (t.dataset.bkMonth != null) { P.bkMonth = t.dataset.bkMonth === '0' ? 0 : (P.bkMonth || 0) + Number(t.dataset.bkMonth); render(); return; }
+  if (t.dataset.bkcGo) { const el = app.querySelector(`[data-ap="${CSS.escape(t.dataset.bkcGo)}"]`); if (el) { const past = el.closest('details'); if (past) past.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } return; }
   if (t.dataset.apSet) { setApptStatus(t.dataset.apId, t.dataset.apSet); return; }
   if (t.dataset.apGhl) {
     t.disabled = true; t.textContent = 'Sending…';
@@ -2438,14 +2526,23 @@ function floatNotif() {
   const n = P.notif;
   const gone = new Set([...(n?.dismissed || []), ...(P.ntGone || [])].map(String));
   const list = (n?.items || []).filter((x) => x.at > (n.seenAt || 0) && !gone.has(String(x.id)));
-  if (!list.length || P.tab === 'notifications' || P.tab === 'workflows' || P.tab === 'calculator') { box.innerHTML = ''; box.hidden = true; return; }
+  if (!list.length || P.tab === 'notifications' || P.tab === 'workflows' || P.tab === 'calculator') { box.innerHTML = ''; box.dataset.sig = ''; box.hidden = true; return; }
   box.hidden = false;
   const max = window.matchMedia('(max-width: 640px)').matches ? 2 : 4;
-  box.innerHTML = list.slice(0, max).map((x) => {
+  // Treptanje (30.11.2026): kutija se crtala iznova na svako osvježavanje i animacija ulaska se ponavljala.
+  // Sada: ista sadržina = ne dira se DOM; animaciju ulaska dobija samo obavještenje koje se prvi put pojavljuje.
+  const shown = (P.ntShown ||= new Set());
+  const html = list.slice(0, max).map((x) => {
     const g = ntGroupOf(x.type, x);
     const [, text] = NT[x.type] || ['view', (y) => esc(y.name)];
-    return `<div class="ntf" style="--ntc:${ntColor(g)}" role="status"><button type="button" class="ntf-body" ${x.type === 'metal_move' ? 'data-ntf-tab="metals"' : `data-ntf-lead="${esc(x.email)}"`} data-ntf-id="${esc(String(x.id))}"><small>${esc(ntLabel(g))} · ${esc(when(x.at))}</small><span>${text(x)}</span></button><button type="button" class="ntf-x" data-ntf-x="${esc(String(x.id))}" aria-label="Dismiss">&times;</button></div>`;
+    const fresh = !shown.has(String(x.id));
+    return `<div class="ntf${fresh ? ' is-in' : ''}" style="--ntc:${ntColor(g)}" role="status"><button type="button" class="ntf-body" ${x.type === 'metal_move' ? 'data-ntf-tab="metals"' : `data-ntf-lead="${esc(x.email)}"`} data-ntf-id="${esc(String(x.id))}"><small>${esc(ntLabel(g))} · ${esc(when(x.at))}</small><span>${text(x)}</span></button><button type="button" class="ntf-x" data-ntf-x="${esc(String(x.id))}" aria-label="Dismiss">&times;</button></div>`;
   }).join('') + `<div class="ntf-foot">${list.length > max ? `<button type="button" data-ntf-all>+${list.length - max} more</button>` : '<span></span>'}<button type="button" data-ntf-read>Mark all as read</button></div>`;
+  const sig = html.replace(/ is-in/g, '');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = html;
+  list.slice(0, max).forEach((x) => shown.add(String(x.id)));
 }
 async function ntDismiss(ids) {
   P.ntGone = [...new Set([...(P.ntGone || []), ...ids.map(String)])];
