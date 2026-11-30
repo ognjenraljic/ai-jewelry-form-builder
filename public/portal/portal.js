@@ -2227,7 +2227,7 @@ function leadHead(l, sel) {
   const a = areaOf(l.phone);
   const loc = a ? `<span class="lh-c lh-loc" title="Area code ${esc(a.code)} · ${esc(a.region)}. Where the number is from, not always where the customer lives.">${LHI.pin}<span>${esc(a.label)}</span></span>` : '';
   const consent = !l.sms ? '' : l.sms.ok
-    ? `<span class="lh-c lh-consent ok">${LHI.sms}<span>Texts OK${l.sms.mkt ? ' · offers too' : ''}</span></span>`
+    ? `<span class="lh-c lh-consent ok">${LHI.sms}<span>${l.sms.mkt ? 'Texts OK · offers too' : 'Texts about the request only'}</span></span>`
     : `<span class="lh-c lh-consent no">${LHI.smsOff}<span>No texts, email only</span></span>`;
   const act = (href, label, ic) => `<a class="lh-act" href="${esc(href)}" title="${label}" aria-label="${label} ${nm}">${ic}</a>`;
   const acts = `${act(`mailto:${l.email}`, 'Email', LHI.mail)}${act(`tel:${tel}`, 'Call', LHI.phone)}${smsOk ? act(`sms:${tel}`, 'Text', LHI.sms) : ''}`;
@@ -2243,7 +2243,7 @@ function leadHead(l, sel) {
 function smsHint(sms) {
   if (!sms) return '';
   return sms.ok
-    ? `<span class="sms-hint ok">Texts OK${sms.mkt ? ' · offers too' : ''}</span>`
+    ? `<span class="sms-hint ok">${sms.mkt ? 'Texts OK · offers too' : 'Texts about the request only'}</span>`
     : '<span class="sms-hint no">No texts · email or call</span>';
 }
 // Natpis budžeta po vrijednosti odgovora (iz formi zlatara).
