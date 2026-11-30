@@ -2999,7 +2999,9 @@ function flowVia(ev, row, ch) {
   if (ch.quo && DEFAULT_TEMPLATES[ev]) {
     const ok = (STEP_INFO[ev].mkt ? consent.mkt : consent.sms) && toE164(row.phone);
     if (ok) return { via: 'SMS · Quo', note: '' };
-    return ch.conf ? { via: 'Email · GHL', note: 'No SMS consent, so it goes by email' } : { via: null, note: 'No SMS consent and no email channel: nothing will go out' };
+    // Tačan razlog (30.11.2026): kupac koji je dao samo pristanak za SMS o upitu dobija prodajne podsjetnike mejlom.
+    const why = !toE164(row.phone) ? 'No valid phone number' : consent.sms ? 'Offer reminder: the customer agreed to texts about this request, not to offer texts' : 'The customer did not agree to texts';
+    return ch.conf ? { via: 'Email · GHL', note: `${why}, so it goes by email` } : { via: null, note: `${why}, and no email channel: nothing will go out` };
   }
   return ch.conf ? { via: 'GHL workflow', note: '' } : { via: null, note: 'No channel connected' };
 }
