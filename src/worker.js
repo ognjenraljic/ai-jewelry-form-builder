@@ -4304,9 +4304,12 @@ async function liveWorkflows(env, now) {
     .map((c) => ({ c, st: autoOf(parseJson(c.data)) })).filter((x) => x.st.on || x.st.since);
   const rows = (await env.DB.prepare(`SELECT e.client_id, e.ev, e.at, e.status, e.error, e.channel, e.acked_at, e.delivery, l.lead_no FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id
     WHERE e.at > ? AND e.ev != 'test' ORDER BY e.at DESC LIMIT 300`).bind(since).all()).results;
-  const awaiting = (await env.DB.prepare(`SELECT f.client_id, COUNT(*) AS n FROM leads l JOIN forms f ON f.id = l.form_id WHERE l.archived_at IS NULL AND l.draft_at IS NULL
-    AND json_type(COALESCE(l.quotes, '{}'), '$.picked') = 'object' AND json_type(COALESCE(l.quotes, '{}'), '$.sent') IS NULL AND l.created_at > ? GROUP BY f.client_id`).bind(now - 30 * 864e5).all()).results;
-  const wait = new Map(awaiting.map((r) => [r.client_id, r.n]));
+  // Kao "To approve" u portalu: samo leadovi poslije paljenja Automations (stari ne dobijaju prvu ponudu naknadno).
+  const awaiting = (await env.DB.prepare(`SELECT f.client_id, l.created_at FROM leads l JOIN forms f ON f.id = l.form_id WHERE l.archived_at IS NULL AND l.draft_at IS NULL
+    AND json_type(COALESCE(l.quotes, '{}'), '$.picked') = 'object' AND json_type(COALESCE(l.quotes, '{}'), '$.sent') IS NULL AND l.created_at > ?`).bind(now - 30 * 864e5).all()).results;
+  const sinceOf = new Map(clients.map((x) => [x.c.id, Number(x.st.since) || 0]));
+  const wait = new Map();
+  for (const r of awaiting) if (Number(r.created_at) >= (sinceOf.get(r.client_id) ?? Infinity)) wait.set(r.client_id, (wait.get(r.client_id) || 0) + 1);
   return clients.map(({ c, st }) => {
     const mine = rows.filter((r) => r.client_id === c.id);
     const by = {};
@@ -5238,7 +5241,9 @@ async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
       if (since && Number(a.created_at) < since) continue;
       let r = leads.get(a.lead_id);
       if (!r) { r = await env.DB.prepare(`${SEL} AND l.id = ?`).bind(client.id, a.lead_id).first(); if (!r) continue; leads.set(r.id, r); }
-      const evs = apptEvents({ id: a.id, kind: a.kind, start: a.start_at, end: a.end_at, created: a.created_at, updated: a.updated_at, status: a.status, replaced: !!a.replaced }, !!parseJson(r.deposit).paidAt);
+      const evs = apptEvents({ id: a.id, kind: a.kind, start: a.start_at, end: a.end_at, created: a.created_at, updated: a.updated_at, status: a.status, replaced: !!a.replaced },
+        // "Done, no deposit" ne ide kupcu koji već ima narudžbu ili je Won (30.11.2026: L-0267 dobio "Picked up" pa "Done, no deposit").
+        !!parseJson(r.deposit).paidAt || !!r.order_no || r.status === 'won');
       for (const e of evs) jobs.push({ ...e, lead: r.id, appt: a, tz: storeTz });
     }
   }

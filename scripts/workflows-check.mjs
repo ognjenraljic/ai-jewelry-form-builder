@@ -973,6 +973,16 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   const iB = fz.extra.findIndex((x) => x.ev === 'appt_booked'); const iS = fz.extra.findIndex((x) => x.state === 'skip');
   ok(!want3d || (iB >= 0 && iS > iB), `preskočeni koraci stoje odmah poslije Booked (${fz.extra.map((x) => x.ev + ':' + x.state).join(' ')})`);
   ok(fz.messages.every((m) => 'delivery' in m), 'poruke na kartici nose isporuku (kanal Email/SMS)');
+  // Termin Done: "Done, no deposit" planiran za običnog kupca, a ne za Won / kupca sa narudžbom.
+  const L2 = await mkLead(Z, { name: 'Dan Done', phone: '303 555 0602' });
+  const s2 = (await fetch(`${BASE}/api/page/${L2.key}/slots?kind=visit`).then(j)).body.days.flatMap((d) => d.slots);
+  await fetch(`${BASE}/api/page/${L2.key}/book`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'visit', start: s2[3] }) });
+  const apOf = async (lid) => ((await fetch(`${BASE}/api/portal/bookings`, { headers: Z.C }).then(j)).body.appointments || []).find((a) => a.leadId === lid || a.lead_id === lid || a.lead?.id === lid);
+  const showedPlanned = async (lid) => (((await fetch(`${BASE}/api/portal/leads/${lid}/flow`, { headers: Z.C }).then(j)).body.extra) || []).some((x) => x.ev === 'appt_showed');
+  for (const lid of [L.id, L2.id]) { const a = await apOf(lid); if (a) await fetch(`${BASE}/api/portal/appointments/${a.id}`, { method: 'PATCH', headers: Z.C, body: JSON.stringify({ status: 'done' }) }); }
+  await fetch(`${BASE}/api/portal/leads/${L.id}`, { method: 'PATCH', headers: Z.C, body: JSON.stringify({ status: 'won' }) });
+  ok(await showedPlanned(L2.id), 'Done bez depozita: "Done, no deposit" planiran');
+  ok(!(await showedPlanned(L.id)), 'Done, ali lead je Won: bez "Done, no deposit"');
   await Z.put({ on: false });
   const fz2 = (await fetch(`${BASE}/api/portal/leads/${L.id}/flow`, { headers: Z.C }).then(j)).body;
   ok(!(fz2.extra || []).some((x) => x.state === 'skip' && /^Booked less/.test(x.note || '')), 'Automations off: bez preskočenih podsjetnika');
