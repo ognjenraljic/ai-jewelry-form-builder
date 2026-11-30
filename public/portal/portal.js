@@ -260,7 +260,7 @@ function quoteSendBlock(l, key) {
     const how = [textPart, s.sent.email ? `email via ${VIA[s.sent.email]}` : ''].filter(Boolean).join(', ');
     // SMS nije stigao do kupca: jasno upozorenje umjesto sitne napomene, da "Sent" ne zavara (28.11.2026).
     const warn = failed ? `<p class="qsend-alert" role="alert"><b>Text NOT delivered.</b> ${esc(failed)}${s.sent.email ? ' The email went out.' : ''}</p>`
-      : skipped ? `<p class="qsend-alert" role="alert"><b>Text NOT sent:</b> ${esc(skipped === 'no SMS consent' ? 'the customer did not tick the text message consent box on the form' : skipped)}.${s.sent.email ? ' Only the email went out.' : ''}</p>` : '';
+      : skipped ? `<p class="qsend-alert" role="alert"><b>Text NOT sent:</b> ${esc(skipped === 'no SMS consent' ? 'the customer did not tick the text message consent box on the form' : skipped === 'no marketing text consent' ? 'the customer agreed to texts about this request, but not to offer texts' : skipped)}.${s.sent.email ? ' Only the email went out.' : ''}</p>` : '';
     const note = !skipped && s.sent.note ? `<p class="qsend-why">${esc(s.sent.note)}</p>` : '';
     return `<div class="qsend is-sent${warn ? ' has-alert' : ''}" data-qsend="${esc(l.id)}"><p class="qsend-line"><b>Sent ${esc(when(s.sent.at))}</b>${s.sent.by === 'auto' ? ' (automatically)' : ''}${how ? ` · ${esc(how)}` : ''}${s.sent.count > 1 ? ` · sent ${s.sent.count} times` : ''}</p>${warn}${note}
       <button type="button" class="btn small" data-act="quote-send" data-qk="${esc(key)}" ${off ? 'disabled' : ''}>Send again</button>${!s.can ? `<p class="qsend-why">${esc(s.reason)}</p>` : ''}</div>`;

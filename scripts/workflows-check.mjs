@@ -284,7 +284,7 @@ ok((await bPosts()) === 2, `Quo pozvan za Boba i Dee, Camu i Elija ne (2 poziva:
 await sweep(dayTime(bt0 + 24 * HR + 20 * 60_000));
 v = (await B.wf()).body;
 const h24 = histFor(v, 'offer_24h');
-ok(h24.find((h) => h.name === 'Bob SmsOnly')?.status === 'skipped' && h24.find((h) => h.name === 'Bob SmsOnly').error === 'no SMS consent', 'prodajni događaj (offer_24h) sa samo SMS pristankom: skipped');
+ok(h24.find((h) => h.name === 'Bob SmsOnly')?.status === 'skipped' && h24.find((h) => h.name === 'Bob SmsOnly').error === 'no marketing text consent', 'prodajni događaj (offer_24h) sa samo SMS pristankom: skipped');
 // A2P nije odobren
 const B5 = await mkLead(B, { name: 'Fay A2P', phone: '303 555 9999' });
 await sweep(dayTime(Date.now() + 4 * HR + 5 * 60_000));

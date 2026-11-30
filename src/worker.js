@@ -5527,7 +5527,9 @@ async function autoQuoSend(env, client, quo, st, r, values, j) {
   if (prev?.ext_id) return { status: 'sent', again: true };
   const skip = (error) => ({ status: 'skipped', error });
   const consent = parseJson(r.consent, {});
-  if (STEP_INFO[j.ev].mkt ? !consent.mkt : !consent.sms) return skip('no SMS consent');
+  // Prodajni korak traži i pristanak za marketinške SMS-ove; kupac koji je dao samo osnovni dobija mejl (30.11.2026: natpis je govorio "no SMS consent").
+  if (!consent.sms) return skip('no SMS consent');
+  if (STEP_INFO[j.ev].mkt && !consent.mkt) return skip('no marketing text consent');
   const to = toE164(r.phone);
   if (!to) return skip('no phone number');
   if (await env.DB.prepare('SELECT 1 AS x FROM sms_optouts WHERE client_id = ? AND phone = ?').bind(client.id, to).first()) return skip('opted out of texts');
