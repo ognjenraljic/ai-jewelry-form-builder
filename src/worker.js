@@ -4293,6 +4293,42 @@ async function liveStats(request, env) {
     deposits: { d7: depR.results[0].n || 0 },
     pika: { balance: pika },
     cost: { today: usd(R.cost_today + F.cost_today), d7: usd(R.cost_d7 + F.cost_d7) },
+    workflows: await liveWorkflows(env, now).catch((e) => ({ error: String(e.message || e).slice(0, 120) })),
+  });
+}
+// Workflowi za Limbus i Iskrinu analizu (30.11.2026): podešavanja radnji sa uključenim Automations i poruke zadnjih 7 dana.
+// Bez imena, telefona, mejla i teksta poruke: samo L-broj, korak, kanal, stanje isporuke i razlog greške.
+async function liveWorkflows(env, now) {
+  const since = now - 7 * 864e5;
+  const clients = (await env.DB.prepare(`SELECT id, name, data FROM clients`).all()).results
+    .map((c) => ({ c, st: autoOf(parseJson(c.data)) })).filter((x) => x.st.on || x.st.since);
+  const rows = (await env.DB.prepare(`SELECT e.client_id, e.ev, e.at, e.status, e.error, e.channel, e.acked_at, e.delivery, l.lead_no FROM ghl_events e LEFT JOIN leads l ON l.id = e.lead_id
+    WHERE e.at > ? AND e.ev != 'test' ORDER BY e.at DESC LIMIT 300`).bind(since).all()).results;
+  const awaiting = (await env.DB.prepare(`SELECT f.client_id, COUNT(*) AS n FROM leads l JOIN forms f ON f.id = l.form_id WHERE l.archived_at IS NULL AND l.draft_at IS NULL
+    AND json_type(COALESCE(l.quotes, '{}'), '$.picked') = 'object' AND json_type(COALESCE(l.quotes, '{}'), '$.sent') IS NULL AND l.created_at > ? GROUP BY f.client_id`).bind(now - 30 * 864e5).all()).results;
+  const wait = new Map(awaiting.map((r) => [r.client_id, r.n]));
+  return clients.map(({ c, st }) => {
+    const mine = rows.filter((r) => r.client_id === c.id);
+    const by = {};
+    for (const r of mine) {
+      const k = `${r.ev}|${r.channel === 'quo' ? 'quo' : 'ghl'}`;
+      const show = rowShow(r, parseDelivery(r.delivery), now);
+      const b = (by[k] ||= { ev: r.ev, step: STEP_INFO[r.ev]?.name || r.ev, channel: r.channel === 'quo' ? 'quo' : 'ghl', n: 0, states: {} });
+      b.n++;
+      const label = show?.text || r.status;
+      b.states[label] = (b.states[label] || 0) + 1;
+    }
+    return {
+      client: c.name, on: !!st.on, since: st.since || null, texts: st.texts, quoteMode: st.quoteMode, holdout: st.holdout, disabled: Object.keys(st.disabled || {}).filter((k) => st.disabled[k]),
+      awaitingApproval: wait.get(c.id) || 0,
+      steps: Object.values(by).sort((a, b) => b.n - a.n),
+      recent: mine.slice(0, 60).map((r) => {
+        const dl = parseDelivery(r.delivery);
+        const show = rowShow(r, dl, now);
+        return { at: r.at, ref: leadRef(r.lead_no), step: STEP_INFO[r.ev]?.name || r.ev, channel: r.channel === 'quo' ? 'quo' : 'ghl', status: r.status, show: show?.text || null,
+          sms: dl.sms?.status || null, email: dl.email?.status || null, error: (r.error || dl.sms?.error || dl.email?.error || '').slice(0, 140) || null };
+      }),
+    };
   });
 }
 
