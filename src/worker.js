@@ -3025,6 +3025,7 @@ async function flowSummaries(env, client, d, st, rows, now = Date.now()) {
       for (const j of jobs) (jobsBy.get(j.lead) || jobsBy.set(j.lead, []).get(j.lead)).push(j);
     }
   }
+  const sibs = st.on ? await siblingStops(env, client.id, now).catch(() => []) : [];
   for (const r of rows) {
     const mine = by.get(r.id) || [];
     const c = deliveryCounts(mine);
@@ -3033,7 +3034,7 @@ async function flowSummaries(env, client, d, st, rows, now = Date.now()) {
     const qs = parseJson(r.quotes);
     const status = r.status || 'new';
     const stop = next ? '' : !st.on ? 'Automations off' : status === 'won' ? 'Stopped: Won' : status === 'lost' ? 'Stopped: Lost' : r.order_no ? 'Stopped: order placed' : parseJson(r.deposit).paidAt ? 'Stopped: deposit paid'
-      : qs.sent?.at && Number(parseJson(r.page).repliedAt) > Number(qs.sent.at) ? 'Stopped: customer replied' : '';
+      : qs.sent?.at && Number(parseJson(r.page).repliedAt) > Number(qs.sent.at) ? 'Stopped: customer replied' : siblingStop(sibs, r, Number(qs.sent?.at) || 0) || '';
     out.set(r.id, { ...c, tz: bookingSettings(d.booking).tz, stop, last: last ? { ev: last.ev, step: STEP_INFO[last.ev]?.name || last.ev, at: last.at, failed: last.status === 'failed' } : null, next: next ? { ev: next.ev, step: STEP_INFO[next.ev]?.name || next.ev, at: next.sendAt } : null });
   }
   return out;
@@ -3067,7 +3068,8 @@ async function leadFlow(env, client, leadId, now = Date.now()) {
   const status = row.status || 'new';
   // Zašto poruke za ponudu staju (ako staju).
   const stop = row.archived_at ? 'Archived' : !st.on ? 'Automations are off' : st.offer === false ? 'Quote follow-ups are turned off' : status === 'won' ? 'Stopped: marked Won' : status === 'lost' ? 'Stopped: marked Lost'
-    : row.order_no ? 'Stopped: order placed' : paid ? 'Stopped: deposit paid' : replied ? 'Stopped: customer replied' : booked ? 'Stopped: customer booked' : '';
+    : row.order_no ? 'Stopped: order placed' : paid ? 'Stopped: deposit paid' : replied ? 'Stopped: customer replied' : booked ? 'Stopped: customer booked'
+    : (st.on ? siblingStop(await siblingStops(env, client.id, now).catch(() => []), row, tl.from) : null) || '';
   let jobs = [];
   if (st.on && (conf || quo)) jobs = (await collectAutoJobs(env, client, d, st, now, [leadId])).jobs;
   const pending = pendingFlowJobs(jobs, evRows, st, ch, now);
@@ -5201,6 +5203,33 @@ const isBuyer = (r) => !!r && (r.status === 'won' || !!r.order_no || !!parseJson
 // a ne pravo otkazivanje; isto pravilo kao appt_cancelled u automations.js). No-show ne zaustavlja podsjetnike.
 const APPT_HELD = `(status IN ('booked', 'done') OR (status = 'cancelled' AND updated_at >= start_at))`;
 
+// Isti kupac, drugi upit (1.12.2026, L-0269/L-0270 Sel): dva upita jedan za drugim, Won i posjeta na jednom, a "24 h left"
+// otišla sa drugog. Kupac = isti mejl ili isti telefon (zadnjih 10 cifara), upiti napravljeni u razmaku do 14 dana
+// (stari kupac koji se vrati za par mjeseci sa novim upitom ponovo dobija podsjetnike).
+const SIB_GAP = 14 * 864e5;
+async function siblingStops(env, clientId, now = Date.now()) {
+  return (await env.DB.prepare(`SELECT l.id, l.lead_no, lower(l.email) AS em, l.phone, l.created_at, l.status, l.order_no, json_extract(l.deposit, '$.paidAt') AS paid,
+        json_extract(l.page, '$.repliedAt') AS replied, EXISTS (SELECT 1 FROM appointments a WHERE a.lead_id = l.id AND ${APPT_HELD.replace(/\b(status|updated_at|start_at)\b/g, 'a.$1')}) AS held
+      FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.created_at > ?
+        AND (l.status = 'won' OR l.order_no IS NOT NULL OR json_extract(l.deposit, '$.paidAt') IS NOT NULL OR json_extract(l.page, '$.repliedAt') IS NOT NULL
+          OR EXISTS (SELECT 1 FROM appointments a WHERE a.lead_id = l.id AND ${APPT_HELD.replace(/\b(status|updated_at|start_at)\b/g, 'a.$1')}))`)
+    .bind(clientId, now - 90 * 864e5).all()).results;
+}
+// Razlog zašto drugi upit istog kupca gasi prodajne poruke ovog leada (ili null). from = početak ponude ovog leada.
+function siblingStop(sibs, r, from = 0) {
+  const em = String(r.email || '').trim().toLowerCase();
+  const ph = digits10(r.phone);
+  for (const x of sibs || []) {
+    if (x.id === r.id || Math.abs(Number(x.created_at) - Number(r.created_at)) > SIB_GAP) continue;
+    if (!((em && x.em && x.em.trim() === em) || (ph.length === 10 && digits10(x.phone) === ph))) continue;
+    const ref = leadRef(x.lead_no);
+    if (isBuyer({ status: x.status, order_no: x.order_no, deposit: x.paid ? JSON.stringify({ paidAt: x.paid }) : null })) return `Stopped: same customer ordered (${ref})`;
+    if (x.held) return `Stopped: same customer booked (${ref})`;
+    if (Number(x.replied) > 0 && Number(x.replied) >= from) return `Stopped: same customer replied (${ref})`;
+  }
+  return null;
+}
+
 async function autoSweep(env, now = Date.now()) {
   const clients = (await env.DB.prepare(`SELECT id, name, data FROM clients WHERE json_extract(data, '$.automation.on') = 1
       OR (json_extract(data, '$.automation') IS NULL AND json_extract(data, '$.ghl.enabled') = 1 AND json_extract(data, '$.ghl.auto.on') = 1)`).all()).results;
@@ -5227,6 +5256,7 @@ async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
         AND (l.created_at > ? OR json_extract(l.quotes, '$.picked.at') > ? OR json_extract(l.quotes, '$.refresh.at') > ?) ORDER BY l.created_at DESC LIMIT 400`)
       .bind(client.id, ...onlyArg, now - 20 * 864e5, now - 20 * 864e5, now - 5 * 864e5).all()).results;
     const withAppt = new Set((await env.DB.prepare(`SELECT DISTINCT lead_id FROM appointments WHERE client_id = ? AND ${APPT_HELD}`).bind(client.id).all()).results.map((r) => r.lead_id));
+    const sibs = rows.length ? await siblingStops(env, client.id, now) : [];
     for (const r of rows) {
       leads.set(r.id, r);
       const pg = parseJson(r.page);
@@ -5237,6 +5267,8 @@ async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
       // Bez slanja kroz sistem nema podsjetnika na ponudu, ni za stare leadove (Ognjen 28.11.2026: "workflow kreće kad Enrique
       // krene slati kroz ovaj sistem"). Stari lead se uključuje tako što mu Enrique pošalje ponudu preko Approve & send.
       else if (!st.disabled.quote_ready) continue;
+      // Isti kupac je na drugom upitu naručio, zakazao ili odgovorio: prodajni podsjetnici sa ovog upita ne idu (prva ponuda iznad ostaje).
+      if (siblingStop(sibs, r, tl.from)) continue;
       const clicks = (Array.isArray(pg.actions) ? pg.actions : []).filter((x) => x.action === 'deposit').map((x) => x.at);
       for (const e of offerEvents({ tl, leadId: r.id, views: pg.views || 0, clicks, paid: !!parseJson(r.deposit).paidAt, booked: withAppt.has(r.id), replied: Number(pg.repliedAt) || 0 })) jobs.push({ ...e, lead: r.id, tl, tz: validTz(pg.tz) || storeTz });
     }
