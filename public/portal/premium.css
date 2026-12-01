@@ -1,0 +1,217 @@
+/* JewelryLead portal: premium sloj (1.12.2026, Ognjen: "rose gold i grafit, sve glass, sve moderno, dobre animacije, premium iskustvo").
+   Učitava se POSLIJE portal.css i ui.css i mijenja samo tokene, površine i pokret; raspored ostaje u portal.css.
+   Staklo sa zamućenjem ide samo na ono što pluta iznad sadržaja (zaglavlje, traka tabova, meniji, modali, obavještenja,
+   asistent); kartice u listi su providne sa staklenim sjajem bez zamućenja, jer 50 zamućenih kartica usporava skrol,
+   a iza njih je ionako mirna pozadina. Pokret je spor i rijedak (luksuz, ne igra): ulazak taba, prvo učitavanje, hover, pritisak. */
+
+:root {
+  /* Rose gold i grafit */
+  --page: #0b0909;
+  --bg: rgba(6, 4, 4, .5);                 /* udubljena polja: unos, slika, kalendar */
+  --panel: rgba(26, 20, 20, .7);
+  --surface: rgba(32, 25, 25, .52);
+  --surface-2: rgba(52, 41, 40, .58);
+  --line: rgba(255, 232, 224, .075);
+  --line-strong: rgba(255, 232, 224, .15);
+  --ink: #f3e9e5;
+  --ink-soft: #bcaca7;
+  --ink-faint: #94857f;
+  --accent: #d4a28f;
+  --accent-ink: #26130d;
+  --metal: #e6b7a6;
+  --warn: #d0a46c;
+  --warn-ink: #241806;
+  --ok: #8fae97;
+  --ok-soft: #a9c4ae;
+  --bad: #c97a7f;
+  --bad-soft: #dca3a6;
+  --info: #9aa9c4;
+  --c-leads: #d4a28f;
+  --c-msg: #c97a7f;
+  --c-metals: #d0a46c;
+  --c-visit: #ad9cc4;
+  --c-online: #94aebf;
+  --c-deposits: #8fae97;
+  --c-activity: #94857f;
+
+  --glint: rgba(255, 240, 234, .08);
+  --sheen: linear-gradient(180deg, rgba(255, 240, 234, .035), rgba(255, 240, 234, 0) 42%);
+  --lift: 0 1px 0 rgba(0, 0, 0, .35), 0 30px 60px -38px rgba(0, 0, 0, .85);
+  --glass-bg: rgba(30, 23, 23, .62);
+  --glass-blur: blur(24px) saturate(1.25);
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --t-fast: .16s;
+  --t: .24s;
+  --t-slow: .42s;
+  color-scheme: dark;
+  accent-color: var(--accent);
+}
+
+/* ---------- Pozadina: mirno svjetlo i zrno, da staklo ima šta da lomi ---------- */
+html { background: var(--page); }
+html, body { background-color: var(--page); }
+body {
+  background:
+    radial-gradient(1100px 640px at 10% -10%, rgba(212, 162, 143, .16), transparent 62%),
+    radial-gradient(900px 560px at 95% 2%, rgba(150, 110, 125, .12), transparent 60%),
+    radial-gradient(1200px 760px at 50% 115%, rgba(212, 162, 143, .07), transparent 62%),
+    var(--page);
+  background-attachment: fixed;
+}
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: .04; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+#app { position: relative; z-index: 1; }
+::selection { background: color-mix(in srgb, var(--accent) 38%, transparent); color: var(--ink); }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 28%, transparent) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 24%, transparent); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- Tipografija: ime radnje i velike brojke u metalu ---------- */
+.client h1 { color: var(--metal); letter-spacing: .01em; }
+.stat b, .calc-num, .st-tile b, .wf-nums b { color: var(--metal); }
+.lh .lh-name { letter-spacing: .01em; }
+
+/* ---------- Staklo koje pluta (zamućenje) ---------- */
+.head {
+  position: sticky; top: 0; z-index: 40;
+  background: color-mix(in srgb, var(--page) 55%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .25);
+}
+.ntf, .gsel-menu, .pa-panel, .wf-panel, .lh-pop, .bkc-pop, .chat-log-dlg, .jl-count, .nt-float .ntf-foot {
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.gsel-menu {
+  background: var(--glass-bg); border: 1px solid var(--line-strong); border-radius: 16px; padding: 6px;
+  box-shadow: inset 0 1px 0 var(--glint), 0 24px 60px -18px rgba(0, 0, 0, .7), 0 0 0 1px rgba(0, 0, 0, .25);
+  transform-origin: top center; animation: jl-menu-in .22s var(--ease);
+}
+.gsel-menu.up { transform-origin: bottom center; animation-name: jl-menu-up; }
+.gsel-opt { border-radius: 10px; transition: background-color var(--t-fast) var(--ease), color var(--t-fast); }
+.gsel-opt.act { background: rgba(255, 236, 228, .07); }
+.gsel-opt.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--ink); }
+.gsel-opt.on.act { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.gsel-opt svg { color: var(--accent); }
+@keyframes jl-menu-in { from { opacity: 0; transform: translateY(-6px) scale(.97); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes jl-menu-up { from { opacity: 0; transform: translateY(6px) scale(.97); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+
+dialog, dialog.jl-dialog {
+  background: color-mix(in srgb, #1e1717 72%, transparent); border: 1px solid var(--line-strong); border-radius: 24px;
+  box-shadow: inset 0 1px 0 var(--glint), 0 40px 120px -30px rgba(0, 0, 0, .85);
+}
+dialog[open] { animation: jl-dialog-in .32s var(--ease); }
+dialog::backdrop { background: rgba(8, 5, 5, .62); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); animation: jl-fade .3s var(--ease); }
+@keyframes jl-dialog-in { from { opacity: 0; transform: translateY(10px) scale(.975); } to { opacity: 1; transform: none; } }
+@keyframes jl-fade { from { opacity: 0; } }
+.jl-button { border-radius: 12px; transition: background-color var(--t) var(--ease), border-color var(--t), transform var(--t-fast) var(--ease), box-shadow var(--t); }
+.jl-button.primary { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, #fff), var(--accent)); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 8px 24px -12px color-mix(in srgb, var(--accent) 70%, transparent); }
+.jl-input { background: var(--bg); border-color: var(--line-strong); }
+
+/* Obavještenja: staklo rose tona, sjaj kategorije samo oko kartice */
+.ntf { background: linear-gradient(135deg, color-mix(in srgb, var(--ntc) 20%, rgba(28, 21, 21, .66)), color-mix(in srgb, var(--ntc) 7%, rgba(18, 13, 13, .6))); box-shadow: 0 0 18px -8px color-mix(in srgb, var(--ntc) 60%, transparent), 0 2px 8px -2px rgba(0, 0, 0, .4), inset 0 1px 0 var(--glint); }
+.ntf.is-in { animation: jl-toast-in .5s var(--ease); }
+@keyframes jl-toast-in { from { opacity: 0; transform: translateX(18px) scale(.98); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+.nt-float .ntf-foot { background: var(--glass-bg); border-color: var(--line); }
+
+/* ---------- Traka tabova: staklena pilula koja ostaje pri skrolu ---------- */
+.tabs {
+  position: sticky; top: 86px; z-index: 30; width: fit-content; max-width: 100%;
+  padding: 5px; gap: 2px; border-radius: 999px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--page) 48%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 1px 0 var(--glint), 0 18px 40px -24px rgba(0, 0, 0, .8);
+}
+.tab { border: 0; padding: 8px 15px; transition: color var(--t) var(--ease), background-color var(--t) var(--ease), box-shadow var(--t); }
+.tab:hover { color: var(--ink); background: rgba(255, 236, 228, .05); }
+.tab.on {
+  color: var(--ink); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent) 12%, transparent));
+  box-shadow: inset 0 1px 0 rgba(255, 240, 234, .14), inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+@media (max-width: 900px) { .tabs { position: static; width: auto; border-radius: 18px; } .head { position: relative; } }
+
+/* ---------- Površine u toku stranice: providno, sjaj, bez zamućenja ---------- */
+.stat, .lead, .lead-bar, .form-card, .ob-card, .pcard2, .st-card, .st-tile, .usage, .days14, .bk, .ap, .bkc, .nt, .nt-set,
+.mm-card, .calc-box, .wf-card, .wf-master, .bks-kind, .arch-lead, .ghl-on, .ghl-failed, .lpage, .cb-chat, .mm-custom, .wf-chbox, .wf-pstate {
+  background-image: var(--sheen);
+  border-color: var(--line);
+  box-shadow: inset 0 1px 0 var(--glint), var(--lift);
+}
+.lead { border-radius: 22px; transition: border-color var(--t-slow) var(--ease), box-shadow var(--t-slow) var(--ease); }
+.lead:hover { border-color: rgba(255, 232, 224, .12); box-shadow: inset 0 1px 0 rgba(255, 240, 234, .1), 0 1px 0 rgba(0, 0, 0, .35), 0 36px 70px -40px rgba(0, 0, 0, .95); }
+.stat { border-radius: 18px; transition: border-color var(--t) var(--ease), transform var(--t) var(--ease); }
+.stat:hover { border-color: rgba(255, 232, 224, .13); transform: translateY(-1px); }
+.lead .shot, .bk-img { box-shadow: inset 0 0 0 1px rgba(255, 236, 228, .05); }
+
+/* ---------- Kontrole ---------- */
+.btn, .chip, .pa-chip, .dnav-btn, .lead-act, .ltag-x, .qstepper button, .mm-seg button, .wf-seg button {
+  transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease), color var(--t) var(--ease), box-shadow var(--t) var(--ease), transform var(--t-fast) var(--ease), opacity var(--t);
+}
+.btn { border-color: var(--line-strong); background: linear-gradient(180deg, rgba(255, 240, 234, .06), rgba(255, 240, 234, .02)), var(--surface-2); box-shadow: inset 0 1px 0 var(--glint); }
+.btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); background-color: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); }
+.btn:active:not(:disabled), .chip:active:not(:disabled), .tab:active, .jl-button:active, .lead-act:active { transform: scale(.97); }
+.btn.primary { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #fff), var(--accent)); color: var(--accent-ink); border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 10px 26px -14px color-mix(in srgb, var(--accent) 75%, transparent); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 78%, #fff), color-mix(in srgb, var(--accent) 94%, #fff)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), 0 14px 32px -14px color-mix(in srgb, var(--accent) 85%, transparent); }
+.chip { border-color: var(--line-strong); }
+.chip:hover:not(:disabled) { color: var(--ink); border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong)); }
+.chip.on { color: var(--ink); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent) 10%, transparent)); border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: inset 0 1px 0 rgba(255, 240, 234, .12); }
+
+/* Polja i zatvoren padajući meni: udubljeno staklo, rose strelica, mekan fokus */
+.in, input[type="text"], input[type="email"], input[type="tel"], input[type="number"], input[type="search"], input[type="date"], textarea, select {
+  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease), background-color var(--t);
+}
+.in, textarea.in { background: var(--bg); border-color: var(--line-strong); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35); }
+.in:hover, textarea:hover, select:hover { border-color: color-mix(in srgb, var(--accent) 30%, var(--line-strong)); }
+select:not([multiple]) {
+  -webkit-appearance: none; appearance: none; padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23d4a28f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 11px 11px;
+}
+.status-sel { box-shadow: inset 0 1px 0 var(--glint); }
+:where(.in, input, textarea, select, button, a, summary, [tabindex]):focus-visible {
+  outline: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.in:focus, textarea.in:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+
+/* Prekidači (Automations i slično): klizni krug sa elastičnim pokretom */
+.wf-sw, .wf-sw::after, .wf-sw span { transition: background-color var(--t) var(--ease), transform var(--t-slow) var(--ease), border-color var(--t); }
+
+/* Sklopivi dijelovi (Workflow, "See other generations", podešavanja): glatko otvaranje gdje pregledač to zna */
+:root { interpolate-size: allow-keywords; }
+details::details-content { block-size: 0; overflow: clip; transition: block-size var(--t-slow) var(--ease), content-visibility var(--t-slow) allow-discrete; }
+details[open]::details-content { block-size: auto; }
+details > summary { transition: color var(--t) var(--ease); }
+
+/* ---------- Pokret: ulazak taba i prvo učitavanje (klase stavlja premium.js) ---------- */
+#app.jl-enter main > :not(.tabs) { animation: jl-rise .48s var(--ease) both; }
+#app.jl-enter main > :nth-child(3) { animation-delay: .04s; }
+#app.jl-enter main > :nth-child(4) { animation-delay: .08s; }
+#app.jl-enter main > :nth-child(n + 5) { animation-delay: .12s; }
+.jl-stagger > article.lead { animation: jl-rise .6s var(--ease) both; }
+.jl-stagger > article.lead:nth-of-type(2) { animation-delay: .06s; }
+.jl-stagger > article.lead:nth-of-type(3) { animation-delay: .12s; }
+.jl-stagger > article.lead:nth-of-type(4) { animation-delay: .18s; }
+.jl-stagger > article.lead:nth-of-type(n + 5) { animation-delay: .22s; }
+@keyframes jl-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* Novi lead bez osvježavanja: rose sjaj umjesto tirkiznog */
+.lead.is-fresh { animation: jl-fresh 1.9s var(--ease); }
+@keyframes jl-fresh {
+  0% { opacity: 0; transform: translateY(-12px) scale(.985); }
+  22% { opacity: 1; transform: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 36px -8px color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: inset 0 1px 0 var(--glint), var(--lift); }
+}
+
+/* Učitavanje: shimmer u rose tonu */
+.lead.busy { opacity: .62; transition: opacity var(--t) var(--ease); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+.wf-scrim { background: rgba(8, 5, 5, .58); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+dialog :focus-visible { outline: none; }
+dialog .jl-input:focus-visible, dialog .in:focus-visible { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }

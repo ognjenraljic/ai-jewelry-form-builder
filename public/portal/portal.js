@@ -2681,7 +2681,7 @@ const NT = {
   created: ['new', (x) => `New lead: <b>${esc(x.name)}</b>${x.piece ? ` · ${esc(pieceName(x.piece))}` : ''}`],
   page_view: ['view', (x) => `<b>${esc(x.name)}</b> opened their page`],
   refresh_requested: ['hot', (x) => `<b>${esc(x.name)}</b> asked for a refreshed quote (their offer expired)`],
-  metal_move: ['hot', (x) => `<b>${esc(({ gold: 'Gold', silver: 'Silver', platinum: 'Platinum' })[x.meta.metal] || x.meta.metal)}</b> moved <b style="color:${x.meta.pct >= 0 ? '#3ccf91' : '#ef6a6a'}">${x.meta.pct > 0 ? '+' : ''}${x.meta.pct}%</b> · $${Number(x.meta.from).toLocaleString('en-US', { maximumFractionDigits: 2 })} to $${Number(x.meta.to).toLocaleString('en-US', { maximumFractionDigits: 2 })} per oz`],
+  metal_move: ['hot', (x) => `<b>${esc(({ gold: 'Gold', silver: 'Silver', platinum: 'Platinum' })[x.meta.metal] || x.meta.metal)}</b> moved <b style="color:${x.meta.pct >= 0 ? 'var(--ok)' : 'var(--bad)'}">${x.meta.pct > 0 ? '+' : ''}${x.meta.pct}%</b> · $${Number(x.meta.from).toLocaleString('en-US', { maximumFractionDigits: 2 })} to $${Number(x.meta.to).toLocaleString('en-US', { maximumFractionDigits: 2 })} per oz`],
   chat_question: ['hot', (x) => `<b>${esc(x.name)}</b> asked the page assistant something only you can answer${x.meta?.q ? `: "${esc(x.meta.q)}"` : ''}`],
   page_action: ['hot', (x) => `<b>${esc(x.name)}</b> ${x.meta.action === 'appointment' ? 'asked for an appointment' : 'wants to reserve with a deposit'}${x.meta.option === 'fit' ? ' · Option 2' : x.meta.option === 'picked' ? ' · Option 1' : ''}`],
   quote_awaiting: ['hot', (x) => `<b>${esc(x.name)}</b>'s quote is ready and waits for your OK. Open the lead and tap Approve &amp; send.`],
@@ -2707,13 +2707,13 @@ const NT = {
 // Kategorije obavještenja (District 27.11.2026): Leads, Metal movement, termini u radnji, online termini, depoziti,
 // svaka svojom bojom (narandžasto metal, plavo leadovi...), i ostala aktivnost (posjete, chatbot, mejlovi).
 const NT_GROUPS = [
-  ['leads', 'Leads', ['created', 'refresh_requested', 'chat_question', 'quote_awaiting', 'quote_reminder', 'quote_text_failed'], '#5aa9ff'],
-  ['messages', 'Messages', ['msg_failed'], '#ef6a6a'],
-  ['metals', 'Metal movement', ['metal_move'], '#f0a23b'],
-  ['visit', 'Store appointments', ['appointment_booked', 'appointment_cancelled', 'appointment_unmarked', 'appointment_status'], '#b38cff'],
-  ['online', 'Online appointments', [], '#35d0c4'],
-  ['deposits', 'Deposits', ['deposit_unpaid', 'deposit_paid', 'deposit_returned', 'fulfillment', 'order_created', 'order_picked'], '#3ccf91'],
-  ['activity', 'Other activity', ['page_view', 'refresh_ready', 'refresh_moved', 'auto_sent', 'auto_send_failed', 'alert_failed'], '#9aa4a8'],
+  ['leads', 'Leads', ['created', 'refresh_requested', 'chat_question', 'quote_awaiting', 'quote_reminder', 'quote_text_failed'], 'var(--c-leads)'],
+  ['messages', 'Messages', ['msg_failed'], 'var(--c-msg)'],
+  ['metals', 'Metal movement', ['metal_move'], 'var(--c-metals)'],
+  ['visit', 'Store appointments', ['appointment_booked', 'appointment_cancelled', 'appointment_unmarked', 'appointment_status'], 'var(--c-visit)'],
+  ['online', 'Online appointments', [], 'var(--c-online)'],
+  ['deposits', 'Deposits', ['deposit_unpaid', 'deposit_paid', 'deposit_returned', 'fulfillment', 'order_created', 'order_picked'], 'var(--c-deposits)'],
+  ['activity', 'Other activity', ['page_view', 'refresh_ready', 'refresh_moved', 'auto_sent', 'auto_send_failed', 'alert_failed'], 'var(--c-activity)'],
 ];
 // Termin ide u svoju grupu po vrsti (u radnji / online); zahtjev sa dugmeta: depozit u Deposits, termin u Store appointments.
 function ntGroupOf(type, x) {
@@ -2721,7 +2721,7 @@ function ntGroupOf(type, x) {
   if (/^appointment_/.test(type) && x?.meta?.kind === 'online') return 'online';
   return (NT_GROUPS.find((g) => g[2].includes(type)) || ['activity'])[0];
 }
-const ntColor = (g) => (NT_GROUPS.find((x) => x[0] === g) || [])[3] || '#9aa4a8';
+const ntColor = (g) => (NT_GROUPS.find((x) => x[0] === g) || [])[3] || 'var(--c-activity)';
 const ntLabel = (g) => (NT_GROUPS.find((x) => x[0] === g) || [])[1] || 'Activity';
 function notifView() {
   const n = P.notif;
