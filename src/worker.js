@@ -4305,7 +4305,31 @@ async function liveStats(request, env) {
     pika: { balance: pika },
     cost: { today: usd(R.cost_today + F.cost_today), d7: usd(R.cost_d7 + F.cost_d7) },
     workflows: await liveWorkflows(env, now).catch((e) => ({ error: String(e.message || e).slice(0, 120) })),
+    renderIssues: await liveRenderIssues(env, now).catch((e) => ({ error: String(e.message || e).slice(0, 120) })),
   });
+}
+// Greške rendera za Iskrinu analizu (1.12.2026): zadnjih 7 dana greške sa razlogom, gotovi renderi čija slika ne postoji
+// u skladištu (crn kvadrat u portalu) i upiti bez ijednog rendera. Samo L-broj, bez imena i kontakata.
+async function liveRenderIssues(env, now) {
+  const d7 = now - 7 * 864e5, d3 = now - 3 * 864e5;
+  const [errs, oks, none] = await env.DB.batch([
+    env.DB.prepare(`SELECT r.created_at AS at, l.lead_no, r.kind, r.model, r.n, r.ms, r.error FROM renders r JOIN leads l ON l.id = r.lead_id WHERE r.status = 'error' AND r.created_at >= ? ORDER BY r.created_at DESC LIMIT 30`).bind(d7),
+    env.DB.prepare(`SELECT r.created_at AS at, l.lead_no, r.kind, r.model, r.image_key FROM renders r JOIN leads l ON l.id = r.lead_id WHERE r.status = 'ok' AND r.created_at >= ? ORDER BY r.created_at DESC LIMIT 40`).bind(d3),
+    env.DB.prepare(`SELECT l.created_at AS at, l.lead_no, json_extract(l.answers, '$.type') AS piece, (SELECT COUNT(*) FROM renders r WHERE r.lead_id = l.id) AS tries FROM leads l WHERE l.created_at >= ? AND l.archived_at IS NULL AND l.draft_at IS NULL AND NOT EXISTS (SELECT 1 FROM renders r WHERE r.lead_id = l.id AND r.status = 'ok') ORDER BY l.created_at DESC LIMIT 30`).bind(d3),
+  ]);
+  const missing = [];
+  for (const r of oks.results) {
+    const base = { at: r.at, ref: leadRef(r.lead_no), kind: r.kind || 'render' };
+    if (!r.image_key) { missing.push({ ...base, why: 'no image key' }); continue; }
+    const h = env.MEDIA ? await env.MEDIA.head(r.image_key).catch(() => null) : null;
+    if (!h) missing.push({ ...base, why: 'image not in storage' });
+    else if (h.size < 15000) missing.push({ ...base, why: `image only ${h.size} bytes`, type: h.httpMetadata?.contentType || null });
+  }
+  return {
+    errors: errs.results.map((r) => ({ at: r.at, ref: leadRef(r.lead_no), kind: r.kind || 'render', model: r.model, n: r.n, ms: r.ms, error: String(r.error || '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').slice(0, 220) })),
+    checkedOk: oks.results.length, missing,
+    noRender: none.results.map((r) => ({ at: r.at, ref: leadRef(r.lead_no), piece: r.piece || null, tries: r.tries })),
+  };
 }
 // Workflowi za Limbus i Iskrinu analizu (30.11.2026): podešavanja radnji sa uključenim Automations i poruke zadnjih 7 dana.
 // Bez imena, telefona, mejla i teksta poruke: samo L-broj, korak, kanal, stanje isporuke i razlog greške.
