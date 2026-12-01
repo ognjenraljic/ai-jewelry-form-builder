@@ -890,7 +890,8 @@ async function createTryOn(request, env, leadId, ctx) {
     const base = await r2Image(env, pick.image_key);
     const prompt = buildTryOnPrompt(answers, form);
     try {
-      const out = await runModel(env, model, prompt, [selfie, base], null, model.mask ? 'auto' : '1024x1024');
+      // Probanje traje 44-54 s: do 80 s po pokušaju (2 pokušaja ostaju ispod 180 s).
+      const out = await runModel(env, model, prompt, [selfie, base], null, model.mask ? 'auto' : '1024x1024', { waitMs: 80_000 });
       const key = `refs/${leadId}-tryon-${rid(8)}.${out.mime.split('/')[1] || 'png'}`;
       await env.MEDIA.put(key, fromB64(out.b64), { httpMetadata: { contentType: out.mime } });
       // 14.11-16.11 ovdje je stajao nedefinisan usedPrompt: slika se napravila i naplatila, pa je upis pucao i kupac je dobijao grešku.
@@ -1002,10 +1003,10 @@ function maskFrom(v) {
 }
 
 // Poziv modela + trošak iz potrošnje tokena (cijene u MODELS).
-async function runModel(env, model, prompt, images, mask = null, size = '1024x1024') {
+async function runModel(env, model, prompt, images, mask = null, size = '1024x1024', pikaOpts = {}) {
   const t0 = Date.now();
   if (model.provider === 'pika') {
-    const out = await pikaImage(env, { ...model, quality: quality(env, model) }, prompt, images.map((x) => ({ bytes: fromB64(x.b64), mime: x.mime })), mask, size);
+    const out = await pikaImage(env, { ...model, quality: quality(env, model) }, prompt, images.map((x) => ({ bytes: fromB64(x.b64), mime: x.mime })), mask, size, pikaOpts);
     const inT = out.usage.input_tokens || 0;
     const outT = out.usage.image_output_tokens || 0;
     return { b64: toB64(out.buf), mime: out.mime, ms: Date.now() - t0, inT, outT, cost: out.cost ?? (inT * model.inPerM + outT * model.outPerM) / 1e6 };

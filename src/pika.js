@@ -1,7 +1,11 @@
 // Pika API: slika i video kroz jedan ključ. Ključ ostaje u Workeru, kupac dobija gotov fajl iz našeg R2.
 // Bez PIKA_API_KEY sve ostaje kao prije (OpenAI/Gemini, bez videa).
 const API = 'https://api.dev.pika.art';
-const IMAGE_WAIT_MS = 150_000; // manje od STALE_PENDING_MS u workeru
+// Čekanje slike (1.12.2026, mjereno 7 dana): uspješan render dizajna traje 11-14 s (najduže 17 s), probanje na slici
+// kupca 44-54 s. Pika posao koji se zaglavi (3%) nikad ne završi, pa se ranije odustaje i šalje JEDAN novi zahtjev.
+// Ukupno (2 pokušaja) mora ostati ispod STALE_PENDING_MS (180 s) u workeru.
+const IMAGE_WAIT_MS = 45_000;
+const IMAGE_TRIES = 2;
 const POLL_MS = 2000;
 
 // Tri video modela po slici (Ognjen 22.11.2026): kupac dobija samo prvi (H3 Flex, najbrži, $0,20), a zlatar u portalu
@@ -102,18 +106,24 @@ export async function jobCharge(env, job) {
 }
 
 // images: [{ bytes, mime }]. Bez slika ide text-to-image, sa njima image-to-image.
-export async function pikaImage(env, model, prompt, images, mask = null, size = '1024x1024') {
+export async function pikaImage(env, model, prompt, images, mask = null, size = '1024x1024', { waitMs = IMAGE_WAIT_MS } = {}) {
   const body = { prompt, num_images: 1, output_format: 'png' };
   // GPT Image modeli (openai/...) primaju tačnu veličinu i kvalitet, kao na OpenAI-ju; Gemini odnos i rezoluciju.
   if (model.id.startsWith('openai/')) { body.size = size; body.quality = model.quality || 'high'; } else { body.aspect_ratio = '1:1'; body.resolution = '1K'; }
   if (images.length) body.image_urls = await Promise.all(images.map((x) => upload(env, x.bytes, x.mime)));
   if (mask && model.mask) body.mask_image_url = await upload(env, mask, 'image/png');
-  let job = await submit(env, `${model.id}/${images.length ? 'image-to-image' : 'text-to-image'}`, body);
-  const t0 = Date.now();
-  while (job.status !== 'completed' && job.status !== 'failed') {
-    if (Date.now() - t0 > IMAGE_WAIT_MS) throw new Error('Pika image timed out');
-    await wait(POLL_MS);
-    job = await pikaJob(env, job.id);
+  const route = `${model.id}/${images.length ? 'image-to-image' : 'text-to-image'}`;
+  let job;
+  for (let attempt = 1; ; attempt++) {
+    job = await submit(env, route, body);
+    const t0 = Date.now();
+    while (job.status !== 'completed' && job.status !== 'failed' && Date.now() - t0 <= waitMs) {
+      await wait(POLL_MS);
+      job = await pikaJob(env, job.id);
+    }
+    if (job.status === 'completed' || job.status === 'failed') break;
+    if (attempt >= IMAGE_TRIES) throw new Error(`Pika image timed out (${IMAGE_TRIES} tries, ${Math.round(waitMs / 1000)} s each)`);
+    console.warn('pika image stuck, new request', job.id, Math.round((Date.now() - t0) / 1000));
   }
   if (job.status === 'failed') throw new Error(`Pika image failed: ${job.error?.code || ''} ${job.error?.message || ''}`.trim());
   const file = jobFile(job);
