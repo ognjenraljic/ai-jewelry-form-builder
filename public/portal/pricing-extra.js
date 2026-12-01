@@ -100,6 +100,8 @@ export function quoteTermsView(pr) {
     <div class="pcard2"><h3>Rush fees</h3><p class="hint">Added to the estimate when you pick Rush on a lead. A fixed fee, no markup.</p>
       <label class="prow"><span>1 week</span>${money('rush.week1', rush.week1)}</label>
       <label class="prow"><span>2 weeks</span>${money('rush.week2', rush.week2)}</label></div>
+    <div class="pcard2"><h3>Engraving</h3><p class="hint">Per letter of the name or text the customer writes in the form. A name pendant is the piece itself, so it gets no engraving fee. A fixed fee, no markup.</p>
+      <label class="prow"><span>Per letter</span>${money('engraving.perLetter', (pr.engraving || {}).perLetter)}</label></div>
     <div class="pcard2"><h3>Deposit and terms</h3>
       <label class="prow"><span>Deposit to start an order, %<small>minimum for any order</small></span><span class="punit"><input class="in pin" type="number" min="0" max="100" step="1" inputmode="decimal" data-price="terms.deposit" value="${t.deposit ?? ''}" /><i>%</i></span></label>
       <label class="prow"><span>Deposit note</span><input class="in pin-text" type="text" maxlength="200" data-pstr="terms.depositNote" value="${esc(t.depositNote || '')}" placeholder="Full payment is welcome." /></label>

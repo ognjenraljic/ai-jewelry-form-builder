@@ -4102,6 +4102,7 @@ function cleanPricing(p) {
     // District 1.12.2026: moissanite tabela, težine komada, hitne narudžbe, uslovi ponude i pravila sata.
     moissanite: cleanMoissanite(p?.moissanite), weights: cleanWeights(p?.weights),
     rush: cleanFlat(p?.rush, ['week1', 'week2']),
+    engraving: cleanFlat(p?.engraving, ['perLetter']),
     terms: cleanTerms(p?.terms),
     watchRules: cleanFlags(p?.watchRules, ['includesWatch', 'caseSizeFixed', 'noMoissaniteOnGold']),
     chainWeights: p?.chainWeights && typeof p.chainWeights === 'object' ? {

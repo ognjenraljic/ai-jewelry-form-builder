@@ -459,6 +459,7 @@ export function pricingText(pr, specs = []) {
     for (const x of wt.earrings || []) (byStyle[x.style] ||= []).push(`${x.mm} mm ${x.hollow}/${x.solid}`);
     if (Object.keys(byStyle).length) L.push(`Earring pair grams (hollow / solid, 14K): ${Object.entries(byStyle).map(([k, v]) => `${k}: ${v.join(', ')}`).join('; ')}.`);
   }
+  if (Number(pr.engraving?.perLetter) > 0) L.push(`Engraving: ${m$(pr.engraving.perLetter)} per letter of the text on the piece (fixed, no markup). A name pendant (script or block letters) is the piece itself, no engraving fee.`);
   if (pr.rush && (pr.rush.week1 || pr.rush.week2)) L.push(`Rush orders (fixed fee added to the estimate, no markup): ${pr.rush.week1 ? `1 week ${m$(pr.rush.week1)}` : ''}${pr.rush.week1 && pr.rush.week2 ? '; ' : ''}${pr.rush.week2 ? `2 weeks ${m$(pr.rush.week2)}` : ''}.`);
   const tl = termsLines(pr);
   if (pr.terms) L.push(`Terms: ${pr.terms.taxShipping !== false ? 'sales tax and shipping are NOT in the estimate, but always tell the customer so they are aware' : 'tax and shipping not mentioned'}; ${Number(pr.terms.deposit) > 0 ? `minimum deposit ${pr.terms.deposit}% for any order, but push for full payment${pr.terms.depositNote ? ` (${pr.terms.depositNote})` : ''}` : 'no deposit rule'}; ${pr.terms.financing || 'no financing note'}. Short version under every price: "${tl.join(' · ')}". Refreshed quotes get ${Number(pr.offer?.discount) > 0 ? `${pr.offer.discount}% off` : 'NO discount'}.`);

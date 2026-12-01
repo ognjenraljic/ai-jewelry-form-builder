@@ -311,6 +311,8 @@ export const DISTRICT_WEIGHTS = {
 export const DISTRICT_WATCH_RULES = { includesWatch: true, caseSizeFixed: true, noMoissaniteOnGold: true };
 // Hitne narudžbe (fiksna naknada, bez markupa) i uslovi ponude.
 export const DISTRICT_RUSH = { week1: 500, week2: 250 };
+// Graviranje (Enrique 1.12.2026): $50 po slovu natpisa sa forme; ime na privjesku (script / block) je sam komad, ne graviranje.
+export const DISTRICT_ENGRAVING = { perLetter: 50 };
 export const DISTRICT_TERMS = { deposit: 60, depositNote: 'Full payment is welcome.', taxShipping: true, financing: 'Financing available in store.' };
 
 export const SUGGESTED_PRICING = {
@@ -336,6 +338,7 @@ export const SUGGESTED_PRICING = {
   weights: DISTRICT_WEIGHTS,
   watchRules: DISTRICT_WATCH_RULES,
   rush: DISTRICT_RUSH,
+  engraving: DISTRICT_ENGRAVING,
   terms: DISTRICT_TERMS,
   offer: { discount: 0 },
 };
@@ -798,6 +801,18 @@ function withExtras(pricing, spec, res) {
       res.total += fee;
     }
   }
+  // Graviranje po slovu (slova i brojevi, bez razmaka i znakova), fiksno bez markupa; ime na privjesku nije graviranje.
+  const perLetter = num(pricing?.engraving?.perLetter);
+  const text = String(spec.inscription || '').trim();
+  if (res.total != null && perLetter && text) {
+    const namePiece = spec.type === 'pendant' && /script|block|name|letter/i.test(spec.style || '');
+    const letters = (text.match(/[\p{L}\p{N}]/gu) || []).length;
+    if (namePiece) res.notes = [...(res.notes || []), `"${text}" is the pendant itself, so no engraving fee.`];
+    else if (letters) {
+      res.lines = [...res.lines, { label: `Engraving "${text}": ${letters} letter${letters === 1 ? '' : 's'} × $${perLetter}`, amount: letters * perLetter, retail: true }];
+      res.total += letters * perLetter;
+    }
+  }
   if (res.total != null && spec.type === 'watch' && pricing?.watchRules?.includesWatch) res.notes = [...(res.notes || []), 'Price includes the watch.'];
   return res;
 }
@@ -1254,7 +1269,7 @@ export function leadSpecFrom(fs, a = {}) {
       stones: iced ? (a.stones && a.stones !== 'none' ? lab(fs.stones, a.stones) || a.stones : 'default') : '',
       ...(iced ? iceFields({ value: a.coverage, ...ice }) : { coverage: '', ice: '', iceParts: '' }),
       cut: iced ? '' : lab(fs.cut, a.cut) || a.cut || '', units: String(a.teeth || '').split(',').filter(Boolean).length || 1,
-      teeth: a.teeth || '', clarity: a.clarity || '', style: a.style || '',
+      teeth: a.teeth || '', clarity: a.clarity || '', style: a.style || '', inscription: String(a.inscription || '').trim().slice(0, 80),
       ...dimsFrom(fs.dims, a),
     },
     budget: parseBudget(lab(fs.budget, a.budget) || a.budget),
