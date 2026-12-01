@@ -1912,6 +1912,12 @@ async function portalApi(request, env, p, secure, ctx) {
       return json({ ok: !after.error, inCalendar: !!after.eventId, noted: !!after.noted, error: after.error || null });
     }
   }
+  // Novi lead bez osvježavanja (1.12.2026, Ognjen): portal svakih par sekundi pita samo za vrijeme najnovijeg leada
+  // (jedan mali upit), a punu listu povlači tek kad stigne nešto novo.
+  if (p === '/api/portal/leads/latest' && request.method === 'GET') {
+    const r = await env.DB.prepare('SELECT MAX(l.created_at) AS at FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.archived_at IS NULL').bind(client.id).first();
+    return json({ at: Number(r?.at) || 0 });
+  }
   // Upiti po stranicama (50), bez dugih IN lista (D1 prima najviše 100 parametara po upitu).
   if (p === '/api/portal/leads' && request.method === 'GET') {
     const u = new URL(request.url);
@@ -5208,7 +5214,7 @@ const APPT_HELD = `(status IN ('booked', 'done') OR (status = 'cancelled' AND up
 // (stari kupac koji se vrati za par mjeseci sa novim upitom ponovo dobija podsjetnike).
 const SIB_GAP = 14 * 864e5;
 async function siblingStops(env, clientId, now = Date.now()) {
-  return (await env.DB.prepare(`SELECT l.id, l.lead_no, lower(l.email) AS em, l.phone, l.created_at, l.status, l.order_no, json_extract(l.deposit, '$.paidAt') AS paid,
+  return (await env.DB.prepare(`SELECT l.id, l.lead_no, lower(l.email) AS em, l.phone, l.created_at, l.status, json_extract(l.answers, '$.type') AS piece, l.order_no, json_extract(l.deposit, '$.paidAt') AS paid,
         json_extract(l.page, '$.repliedAt') AS replied, EXISTS (SELECT 1 FROM appointments a WHERE a.lead_id = l.id AND ${APPT_HELD.replace(/\b(status|updated_at|start_at)\b/g, 'a.$1')}) AS held
       FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND l.created_at > ?
         AND (l.status = 'won' OR l.order_no IS NOT NULL OR json_extract(l.deposit, '$.paidAt') IS NOT NULL OR json_extract(l.page, '$.repliedAt') IS NOT NULL
@@ -5216,11 +5222,15 @@ async function siblingStops(env, clientId, now = Date.now()) {
     .bind(clientId, now - 90 * 864e5).all()).results;
 }
 // Razlog zašto drugi upit istog kupca gasi prodajne poruke ovog leada (ili null). from = početak ponude ovog leada.
+// Samo isti komad (Ognjen 1.12.2026: "ako isti lead napravi novi piece, ipak treba da krene sve"): kupac koji je
+// naručio grillz, a onda dizajnira lanac, za lanac normalno dobija podsjetnike.
 function siblingStop(sibs, r, from = 0) {
   const em = String(r.email || '').trim().toLowerCase();
   const ph = digits10(r.phone);
+  const piece = String(parseJson(r.answers).type || '');
   for (const x of sibs || []) {
     if (x.id === r.id || Math.abs(Number(x.created_at) - Number(r.created_at)) > SIB_GAP) continue;
+    if (piece && x.piece && String(x.piece) !== piece) continue;
     if (!((em && x.em && x.em.trim() === em) || (ph.length === 10 && digits10(x.phone) === ph))) continue;
     const ref = leadRef(x.lead_no);
     if (isBuyer({ status: x.status, order_no: x.order_no, deposit: x.paid ? JSON.stringify({ paidAt: x.paid }) : null })) return `Stopped: same customer ordered (${ref})`;

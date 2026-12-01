@@ -1448,6 +1448,8 @@ async function boot() {
   setInterval(tick, 30_000);
   setInterval(pollBookings, 60_000);
   setInterval(pollNotif, 60_000);
+  setInterval(pollLeads, 8_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLeads(); });
 }
 
 // Calculator: "Open lead" vodi na lead u tabu Leads i otvori karticu Estimated price (kao oznaka "To approve").
@@ -1504,6 +1506,91 @@ async function loadLeads(more = false, quiet = false) {
   if (seq !== leadRequest) return false;
   P.loading = P.loadingMore = P.busy = false;
   return true;
+}
+
+// Novi lead se pojavi sam (1.12.2026, Ognjen: "da se ne mora refresh"). Svakih 8 s jedan mali upit (vrijeme najnovijeg
+// leada); tek kad stigne nešto novo, povuče se prva stranica sa istim filterima. Nova kartica se ubaci na vrh bez crtanja
+// ostatka liste, pa otvorene kartice, kucanje i skrol ostaju. Kad novi upit pripada kupcu koji već ima karticu (grupa
+// "See other generations"), lista se tiho nacrta ponovo, ali tek kad zlatar ne kuca u nekom polju.
+let leadPeek = 0, leadPolling = false, freshWaiting = [];
+const topLeadAt = () => P.leads.reduce((m, l) => Math.max(m, Number(l.created_at) || 0), 0);
+const leadFiltered = () => !!(P.status || P.q || P.day || P.piece || P.video || P.tag || P.budget);
+const typingInList = () => { const a = document.activeElement; return !!a && !!a.closest?.('.lead-results') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+function markFresh(ids) {
+  for (const id of ids) {
+    const el = app.querySelector(`article.lead[data-lead-id="${CSS.escape(id)}"]`);
+    if (!el) continue;
+    el.classList.add('is-fresh');
+    el.addEventListener('animationend', () => el.classList.remove('is-fresh'), { once: true });
+  }
+}
+// Brojevi u filterima, kalendar dana i "Leads" na vrhu prate novu listu.
+function refreshLeadBar(added = 0) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = leadsView(false);
+  const fr = app.querySelector('.lead-bar .frows'), nf = tpl.content.querySelector('.frows');
+  if (fr && nf) fr.replaceWith(nf);
+  const cal = app.querySelector('.lead-cal');
+  if (cal) cal.innerHTML = P.chartHtml || '';
+  if (added && !leadFiltered() && P.me?.stats) {
+    P.me.stats.leads += added; P.me.stats.recent += added;
+    const b = app.querySelectorAll('.stats .stat b');
+    if (b[0]) b[0].textContent = P.me.stats.leads;
+    if (b[1]) b[1].textContent = P.me.stats.recent;
+  }
+}
+function insertFreshLeads(fresh) {
+  const box = app.querySelector('.lead-results');
+  if (!box || !app.querySelector('.lead-bar')) { render(); return markFresh(fresh.map((l) => l.id)); }
+  const ids = new Set(fresh.map((l) => l.id));
+  const tpl = document.createElement('template');
+  tpl.innerHTML = leadsView(true);   // osvježi i P.groups
+  const alone = fresh.every((l) => P.groups.has(l.id) && !(P.groups.get(l.id) || []).length);
+  const nodes = [...tpl.content.childNodes];
+  const cut = nodes.findIndex((n) => n.nodeType === 1 && n.matches('article.lead') && !ids.has(n.dataset.leadId));
+  const firstOld = box.querySelector(':scope > article.lead');
+  if (alone && cut > 0 && firstOld && firstOld.dataset.leadId === nodes[cut].dataset.leadId) {
+    const y = firstOld.getBoundingClientRect().top;
+    // Naslov dana iznad prve stare kartice zamjenjuje novi (sa novim brojem leadova u danu).
+    while (box.firstChild && box.firstChild !== firstOld) box.firstChild.remove();
+    firstOld.before(...nodes.slice(0, cut));
+    // Zlatar koji čita niže u listi ostaje na istom mjestu; ko gleda vrh, vidi kako nova kartica ulazi.
+    if (y < 0) window.scrollBy(0, firstOld.getBoundingClientRect().top - y);
+  } else if (!typingInList()) {
+    renderResults();
+  } else {
+    freshWaiting = [...freshWaiting, ...ids];
+    return refreshLeadBar(fresh.length);
+  }
+  refreshLeadBar(fresh.length);
+  markFresh(ids);
+}
+async function pollLeads() {
+  if (leadPolling || document.hidden || !P.me || P.tab !== 'leads' || P.archivedView || P.loading || P.busy || P.loadingMore) return;
+  if (freshWaiting.length && !typingInList()) { const w = freshWaiting; freshWaiting = []; renderResults(); markFresh(w); }
+  leadPolling = true;
+  try {
+    const { at } = await api('/api/portal/leads/latest');
+    if (!at || at <= Math.max(topLeadAt(), leadPeek)) return;
+    leadPeek = at;
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries({ status: P.status, q: P.q, day: P.day, dfrom: rangeFrom(), piece: P.piece, video: P.video, tag: P.tag, budget: P.budget })) if (v) qs.set(k, v);
+    qs.set('tz', new Date().getTimezoneOffset());
+    const r = await api(`/api/portal/leads?${qs}`);
+    if (P.tab !== 'leads' || P.archivedView || P.loading || P.busy) return;
+    const known = new Set(P.leads.map((l) => l.id));
+    const top = topLeadAt();
+    const fresh = (r.leads || []).filter((l) => !known.has(l.id) && Number(l.created_at) > top);
+    leadStore.clear();
+    P.counts = r.counts || P.counts;
+    if (r.days) P.days = r.days;
+    if (r.pieces && Object.keys(r.pieces).length) P.pieces = r.pieces;
+    if (r.tags) P.tagCounts = r.tags;
+    if (r.budgets) P.budgets = r.budgets;
+    if (!fresh.length) return refreshLeadBar();
+    P.leads = [...fresh, ...P.leads];
+    insertFreshLeads(fresh);
+  } catch { /* sljedeći krug pokušava ponovo */ } finally { leadPolling = false; }
 }
 
 function ended(title, text) {
