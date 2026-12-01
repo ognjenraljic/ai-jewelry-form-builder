@@ -332,6 +332,11 @@ function mediaBox(l) {
       html: `<div class="shot lm-wait">${last ? `<img src="${esc(last.url)}" alt="" width="220" height="220" loading="lazy" draggable="false" />` : ''}<span>Video is being made</span></div><span class="lm-tag">Video</span>`,
       cap: `<span class="film-model ${f.customer ? 'cust' : ''}">${esc(f.label || 'Video')}</span><span>Appears here in a few minutes.</span>`,
     })),
+    // Treći dio slidera (1.12.2026): probanje na kupčevoj slici ("On their smile" za grillz), poslije slike i videa.
+    ...(l.tryons || []).map((t, k, all) => ({
+      html: `<div class="shot"><img src="${esc(t.url)}" alt="${esc(`${t.label}, ${l.name}`)}" data-caption="${esc(t.label)}" width="220" height="220" loading="lazy" draggable="false" data-zoom tabindex="0" /></div><span class="lm-tag">${esc(t.label)}</span>`,
+      cap: `${all.length > 1 ? `<span class="lm-lbl">${esc(t.label)} ${k + 1}</span>` : ''}${genTime(t.ms, 'Picture made in')}`,
+    })),
   ];
   if (!slides.length) return '<div class="shot none">No render yet</div>';
   const i = Math.min(Math.max(0, P.mi[l.id] || 0), slides.length - 1);

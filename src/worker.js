@@ -2043,6 +2043,8 @@ async function portalApi(request, env, p, secure, ctx) {
             ...renders.filter((r) => r.lead_id === l.id && r.kind === 'tryon').map((r) => ({ label: tryOnCopy(a.type).portal, key: r.image_key })),
           ],
           renders: renders.filter((r) => r.lead_id === l.id && r.kind !== 'tryon').map((r) => ({ url: `/media/${r.image_key}`, tweak: r.tweak, ms: r.ms || null })),
+          // Probanje na kupčevoj slici i u slideru na vrhu kartice, poslije slike i videa (Ognjen 1.12.2026).
+          tryons: renders.filter((r) => r.lead_id === l.id && r.kind === 'tryon' && r.image_key).map((r) => ({ url: `/media/${r.image_key}`, label: tryOnCopy(a.type).portal, ms: r.ms || null })),
           films: films.filter((fl) => fl.lead_id === l.id && fl.status !== 'error' && filmModelsOn(env).includes(modelKeyOf(fl.model))).map((fl) => {
             const mk = modelKeyOf(fl.model);
             const tag = { model: mk || '', label: VIDEO_MODELS[mk]?.label || 'Video', customer: customerFilm(env, fl) };
