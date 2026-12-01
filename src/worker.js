@@ -4318,11 +4318,20 @@ async function liveStats(request, env) {
 // u skladištu (crn kvadrat u portalu) i upiti bez ijednog rendera. Samo L-broj, bez imena i kontakata.
 async function liveRenderIssues(env, now) {
   const d7 = now - 7 * 864e5, d3 = now - 3 * 864e5;
-  const [errs, oks, none] = await env.DB.batch([
+  const [errs, oks, none, times] = await env.DB.batch([
     env.DB.prepare(`SELECT r.created_at AS at, l.lead_no, r.kind, r.model, r.n, r.ms, r.error FROM renders r JOIN leads l ON l.id = r.lead_id WHERE r.status = 'error' AND r.created_at >= ? ORDER BY r.created_at DESC LIMIT 30`).bind(d7),
     env.DB.prepare(`SELECT r.created_at AS at, l.lead_no, r.kind, r.model, r.image_key FROM renders r JOIN leads l ON l.id = r.lead_id WHERE r.status = 'ok' AND r.created_at >= ? ORDER BY r.created_at DESC LIMIT 40`).bind(d3),
     env.DB.prepare(`SELECT l.created_at AS at, l.lead_no, json_extract(l.answers, '$.type') AS piece, (SELECT COUNT(*) FROM renders r WHERE r.lead_id = l.id) AS tries FROM leads l WHERE l.created_at >= ? AND l.archived_at IS NULL AND l.draft_at IS NULL AND NOT EXISTS (SELECT 1 FROM renders r WHERE r.lead_id = l.id AND r.status = 'ok') ORDER BY l.created_at DESC LIMIT 30`).bind(d3),
+    env.DB.prepare(`SELECT created_at AS at, COALESCE(kind, 'render') AS kind, model, n, ms FROM renders WHERE status = 'ok' AND ms IS NOT NULL AND created_at >= ? ORDER BY created_at LIMIT 2000`).bind(d7),
   ]);
+  // Vremena gotovih rendera (1.12.2026): po vrsti i modelu p50/p90/max, i srednje po danu (Denver) za trend.
+  const pct = (a, q) => a[Math.min(a.length - 1, Math.floor(q * (a.length - 1) + 0.5))];
+  const groups = {};
+  for (const r of times.results) (groups[`${r.kind}|${r.model}`] ||= []).push(r.ms);
+  const timing = Object.entries(groups).map(([k, a]) => { a.sort((x, y) => x - y); const [kind, model] = k.split('|'); return { kind, model, n: a.length, p50: pct(a, 0.5), p90: pct(a, 0.9), max: a[a.length - 1], over60s: a.filter((x) => x > 60_000).length }; }).sort((x, y) => y.n - x.n);
+  const days = {};
+  for (const r of times.results) (days[zonedYmd(r.at, 'America/Denver')] ||= []).push(r.ms);
+  const daily = Object.entries(days).map(([day, a]) => { a.sort((x, y) => x - y); return { day, n: a.length, p50: pct(a, 0.5), p90: pct(a, 0.9) }; });
   const missing = [];
   for (const r of oks.results) {
     const base = { at: r.at, ref: leadRef(r.lead_no), kind: r.kind || 'render' };
@@ -4333,7 +4342,7 @@ async function liveRenderIssues(env, now) {
   }
   return {
     errors: errs.results.map((r) => ({ at: r.at, ref: leadRef(r.lead_no), kind: r.kind || 'render', model: r.model, n: r.n, ms: r.ms, error: String(r.error || '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').slice(0, 220) })),
-    checkedOk: oks.results.length, missing,
+    checkedOk: oks.results.length, missing, timing, daily,
     noRender: none.results.map((r) => ({ at: r.at, ref: leadRef(r.lead_no), piece: r.piece || null, tries: r.tries })),
   };
 }
