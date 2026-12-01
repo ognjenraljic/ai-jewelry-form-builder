@@ -31,13 +31,13 @@
 // Teme portala (1.12.2026): sve tamne, staklo isto; izbor u zaglavlju, pamti se na ovom uređaju (localStorage jl_theme).
 (() => {
   const THEMES = [
-    ['', 'Rose Gold', 'Rose gold glow', ['#0b0909', '#3a2a28', '#7a5a52', '#d4a28f', '#f3e3dc']],
-    ['platinum', 'Platinum Glow', 'Metallic white and grey, blue glow', ['#07090c', '#28303c', '#8e99a8', '#dfe5ec', '#4696ff']],
-    ['teal', 'Teal Ocean', 'Deep modern ocean', ['#062c30', '#0b6b6e', '#0fa3a8', '#2ed4c7', '#d9faf6']],
-    ['amethyst', 'Amethyst', 'Rich modern purple', ['#24103d', '#4b1e7a', '#7038a5', '#a56de2', '#f3e8ff']],
-    ['copper', 'Burnt Copper', 'Rich modern earthy', ['#3b1f0e', '#6a2e14', '#a14e22', '#d2693c', '#fce9d8']],
-    ['glacier', 'Glacier Blue', 'Fresh modern cool', ['#0a1f44', '#0d3e7c', '#1579e6', '#5baff9', '#eaf6ff']],
-    ['smoke', 'Smoke', 'Graphite and soft lavender', ['#17151c', '#292531', '#45404f', '#aaa2b3', '#e2dde7']],
+    ['', 'Rose Gold', 'Rose gold glow', '#d4a28f', 'rgba(212,162,143,.8)'],
+    ['platinum', 'Platinum Glow', 'Metallic silver, blue glow', '#dfe5ec', 'rgba(70,150,255,.9)'],
+    ['teal', 'Teal Ocean', 'Deep ocean teal', '#2ed4c7', 'rgba(46,212,199,.85)'],
+    ['amethyst', 'Amethyst', 'Rich purple', '#a56de2', 'rgba(165,109,226,.85)'],
+    ['copper', 'Burnt Copper', 'Warm copper', '#e07a48', 'rgba(210,105,60,.85)'],
+    ['glacier', 'Glacier Blue', 'Cool blue', '#5baff9', 'rgba(21,121,230,.9)'],
+    ['smoke', 'Smoke', 'Soft lavender grey', '#c3bbcc', 'rgba(170,162,179,.8)'],
   ];
   const app = document.getElementById('app');
   if (!app) return;
@@ -49,7 +49,7 @@
     setTimeout(() => document.documentElement.classList.remove('theme-swap'), 650);
     draw();
   };
-  const sw = (c) => `<span class="sw" aria-hidden="true">${c.slice(1, 4).map((x) => `<i style="background:${x}"></i>`).join('')}</span>`;
+  const BRUSH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4.5l5 5-8.2 8.2a2 2 0 0 1-1.1.6l-3 .6.6-3a2 2 0 0 1 .6-1.1z"/><path d="M12.5 6.5l5 5"/><path d="M6.8 17.2c-1.6.2-2.6 1.3-2.6 3 1.7 0 2.9-.9 3.1-2.5"/></svg>';
   let open = false;
   function draw() {
     const host = app.querySelector('.head .wrap');
@@ -60,9 +60,8 @@
       const signout = host.querySelector('[data-act="signout"]');
       host.insertBefore(box, signout || null);
     }
-    const t = THEMES.find((x) => x[0] === cur()) || THEMES[0];
-    box.innerHTML = `<button type="button" class="btn theme-btn" aria-haspopup="true" aria-expanded="${open}" data-theme-btn>${sw(t[3])}Theme</button>
-      <div class="theme-menu" role="menu" ${open ? '' : 'hidden'}><h4>Portal theme</h4>${THEMES.map(([k, n, d, c]) => `<button type="button" role="menuitemradio" aria-checked="${k === cur()}" class="theme-opt ${k === cur() ? 'on' : ''}" data-theme-key="${k}"><span>${n}<small>${d}</small></span><span class="theme-strip">${c.map((x) => `<i style="background:${x}"></i>`).join('')}</span></button>`).join('')}</div>`;
+    box.innerHTML = `<button type="button" class="btn theme-btn" aria-label="Portal theme" aria-haspopup="true" aria-expanded="${open}" data-theme-btn>${BRUSH}</button>
+      <div class="theme-menu" role="menu" ${open ? '' : 'hidden'}><h4>Portal theme</h4>${THEMES.map(([k, n, d, acc, glow]) => `<button type="button" role="menuitemradio" aria-checked="${k === cur()}" class="theme-opt ${k === cur() ? 'on' : ''}" data-theme-key="${k}"><span class="theme-dot" style="--d:${acc};--g:${glow}" aria-hidden="true"></span><span>${n}<small>${d}</small></span></button>`).join('')}</div>`;
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-theme-btn]');
