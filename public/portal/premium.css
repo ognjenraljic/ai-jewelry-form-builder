@@ -215,3 +215,7 @@ details > summary { transition: color var(--t) var(--ease); }
 .wf-scrim { background: rgba(8, 5, 5, .58); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 dialog :focus-visible { outline: none; }
 dialog .jl-input:focus-visible, dialog .in:focus-visible { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+/* Strelice slidera (stalno vidljive): tamno staklo sa ivicom da se vide i preko svijetle slike. */
+.lm-nav { background: rgba(14, 10, 10, .58); border: 1px solid rgba(255, 236, 228, .18); -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); box-shadow: 0 4px 14px -4px rgba(0, 0, 0, .6); transition: background-color var(--t) var(--ease), opacity var(--t), transform var(--t-fast) var(--ease); }
+.lm-nav:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 30%, rgba(14, 10, 10, .6)); }
+.lm-nav:active:not(:disabled) { transform: scale(.94); }

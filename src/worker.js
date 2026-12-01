@@ -2041,7 +2041,7 @@ async function portalApi(request, env, p, secure, ctx) {
           photos: [
             ...(l.ref_key ? [{ label: 'Inspiration', key: l.ref_key }] : []),
             ...Object.entries(files).map(([k, key]) => ({ label: k.replace(/__more$/, ' (extra)').replace(/_/g, ' '), key })),
-            ...renders.filter((r) => r.lead_id === l.id && r.kind === 'tryon').map((r) => ({ label: tryOnCopy(a.type).portal, key: r.image_key })),
+            // Probanje na kupčevoj slici je samo u slideru na vrhu (Ognjen 1.12.2026: "ne treba i dole").
           ],
           renders: renders.filter((r) => r.lead_id === l.id && r.kind !== 'tryon').map((r) => ({ url: `/media/${r.image_key}`, tweak: r.tweak, ms: r.ms || null })),
           // Probanje na kupčevoj slici i u slideru na vrhu kartice, poslije slike i videa (Ognjen 1.12.2026).
