@@ -416,8 +416,14 @@ const CATCHUP_QUOTES = 16;
 const ORIGIN = 'https://jewelrylead.com/';
 async function catchUp(env) {
   const now = Date.now();
+  // 1.12.2026 (L-0275): upit čiji je prvi render pao (npr. "Pika image timed out") ostajao je bez slike zauvijek, jer je
+  // ovdje tražen samo upit bez IJEDNOG pokušaja. Sad dobija ponovni pokušaj dok nema uspješan ni "u toku" render,
+  // najviše 3 neuspjela pokušaja ukupno, najranije 10 min poslije zadnje greške.
   const leads = (await env.DB.prepare(`SELECT l.* FROM leads l WHERE l.created_at < ? AND l.created_at > ? AND l.draft_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM renders r WHERE r.lead_id = l.id AND r.kind IS NULL) ORDER BY l.created_at LIMIT ${CATCHUP_RENDERS}`).bind(now - 3 * 60_000, now - 864e5).all()).results;
+      AND NOT EXISTS (SELECT 1 FROM renders r WHERE r.lead_id = l.id AND r.kind IS NULL AND r.status IN ('ok', 'pending'))
+      AND (SELECT COUNT(*) FROM renders r WHERE r.lead_id = l.id AND r.kind IS NULL AND r.status = 'error') < 3
+      AND NOT EXISTS (SELECT 1 FROM renders r WHERE r.lead_id = l.id AND r.kind IS NULL AND r.status = 'error' AND r.created_at > ?)
+      ORDER BY l.created_at LIMIT ${CATCHUP_RENDERS}`).bind(now - 3 * 60_000, now - 864e5, now - 10 * 60_000).all()).results;
   for (const lead of leads) await serverFirstRender(env, lead).catch((e) => console.error('catch-up render', lead.id, e.message));
   // Quote poruke za SVAKI upit koji ih još nema (Ognjen 19.11. i 24.11.2026: "retroaktivno za sve, napisane ne dirati"):
   // Estimated price i Fits the budget, bez ograničenja starosti, najnoviji prvi. Upit se pokušava jednom ($.auto / $.autoFit
