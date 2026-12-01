@@ -2,7 +2,7 @@
 // Njegov dizajn (sve verzije i video), ponude (kako je izabrao + "Fits the budget" kad je zlatar napravi), dugmad
 // Deposit i Book appointment, stilovi i završne obrade radnje, adresa i radno vrijeme. Izgled: luksuzni juvelir,
 // mirno i tipografski (vidi feedback_jewelrylead_premium_restraint): bez varnica i efekata, samo svjetlo i slova.
-import { estimate, specDiff, coverLabel, iceKey, isGold, isDental, rowsOf, money, middleGround } from '../public/pricing.js';
+import { estimate, specDiff, coverLabel, iceKey, isGold, isDental, rowsOf, money, middleGround, termsLine } from '../public/pricing.js';
 import { offerTimeline, offerStage, farOverBudget, revealAt, STAGE_TEXT } from './offer.js';
 import { withArt, styleImage, metalFamily, artCategory } from '../public/option-art.js';
 
@@ -112,6 +112,9 @@ function offersOf(d, tl = offerTimeline(d, d.now || Date.now())) {
   if (tl.refresh?.status === 'ready' && tl.refresh.discount > 0) {
     for (const o of out) if (o.total) { const was = o.total; o.total = Math.round(was * (1 - tl.refresh.discount / 100)); o.from = was; o.save = was - o.total; o.refreshed = true; }
   }
+  // Porez i dostava nisu u procjeni, financiranje i depozit (District 1.12.2026): kratka izjava ispod cijene.
+  const terms = termsLine(pricing);
+  if (terms) for (const o of out) o.terms = terms;
   return out;
 }
 
@@ -235,7 +238,7 @@ function offerCard(o, single, bk) {
     <header><span class="tag">${esc(o.tag)}</span>${o.revealed ? '<span class="badge reveal">Unlocked for you</span>' : o.best ? '<span class="badge">Recommended</span>' : ''}${o.refreshed ? '<span class="badge fresh">Refreshed price</span>' : ''}</header>
     <h3 data-cfg-title>${esc(o.title)}</h3><p class="sub">${esc(o.sub)}</p>
     <div class="price"><span class="amount" data-cfg-amount>${money(o.total)}</span>${o.from ? `<span class="from">${money(o.from)}</span>` : ''}</div>
-    <p class="price-note">Estimated total${o.molding ? ', molding included' : ''}<span data-cfg-save>${o.save ? ` · <b>You save ${money(o.save)}</b>` : ''}</span></p>
+    <p class="price-note">Estimated total${o.molding ? ', molding included' : ''}<span data-cfg-save>${o.save ? ` · <b>You save ${money(o.save)}</b>` : ''}</span>${o.terms ? `<small class="price-terms">${esc(o.terms)}</small>` : ''}</p>
     <dl class="specs" data-cfg-specs>${o.rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     ${changes}
     ${CTA(o.slot, false, false, bk)}

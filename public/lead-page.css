@@ -86,6 +86,7 @@ h2 { font-size: clamp(32px, 4.4vw, 48px); line-height: 1.05; }
 .from { font-family: var(--serif); font-size: 26px; color: var(--ink-faint); text-decoration: line-through; text-decoration-thickness: 1px; }
 .price-note { margin: 0 0 24px; font-size: 13px; color: var(--ink-soft); }
 .price-note b { color: var(--accent); font-weight: 600; }
+.price-terms { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-soft); opacity: .85; }
 .specs { margin: 0; border-top: 1px solid var(--line); }
 .specs div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .specs dt { color: var(--ink-faint); font-size: 13px; }

@@ -51,8 +51,8 @@ const studs = estimate(cheap, { type: 'earrings', metal: '14K Yellow Gold', ston
 ok(/minimum \$75/.test(line(studs, /Pavé setting/).label) && line(studs, /Pavé setting/).amount === 75, 'mali iznos rada: pavé minimum $75 po komadu');
 
 // 5) Moissanite van sata i isključena tabela ostaju po karatu
-const pm = estimate(pr, { type: 'pendant', metal: '14K Yellow Gold', stones: 'Moissanite', coverage: 'full', sizeIn: 2 });
-ok(/\/ct/.test(line(pm, /^Stones/).label), 'moissanite privjesak i dalje po $/ct');
+const pm = estimate({ ...pr, moissanite: { on: false } }, { type: 'pendant', metal: '14K Yellow Gold', stones: 'Moissanite', coverage: 'full', sizeIn: 2 });
+ok(/\/ct/.test(line(pm, /^Stones/).label), 'moissanite privjesak bez moissanite tabele ostaje po $/ct');
 const off = estimate({ ...pr, diamonds: { ...pr.diamonds, on: false } }, { type: 'pendant', metal: '14K Yellow Gold', stones: 'Lab-grown diamonds', coverage: 'full', sizeIn: 2 });
 ok(/\/ct/.test(line(off, /^Stones/).label), 'isključena tabela = staro računanje po karatu');
 

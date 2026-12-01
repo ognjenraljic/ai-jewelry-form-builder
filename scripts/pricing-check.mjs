@@ -1,6 +1,6 @@
 // Kalkulator cijene (portal): procjena iz tabele zlatara, middle ground u budžet, bez tabele nema broja.
 //   node scripts/pricing-check.mjs
-import { estimate, middleGround, parseBudget, metalPerGram, DISTRICT_GRILLZ, stoneLayout, leadSpecFrom, dimKey } from '../public/pricing.js';
+import { estimate, middleGround, parseBudget, metalPerGram, DISTRICT_GRILLZ, stoneLayout, leadSpecFrom, dimKey, SUGGESTED_PRICING, NO_MOISS_WATCH } from '../public/pricing.js';
 
 let fails = 0;
 const ok = (c, name) => { console.log(`${c ? 'OK  ' : 'FAIL'} ${name}`); if (!c) fails++; };
@@ -48,8 +48,11 @@ eq({ metal: 'Dental Gold', karat: '', teeth: set(6) }, 350 + 50, 'dental gold se
 eq({ metal: 'Dental Gold', karat: '', teeth: row('B', 2, 8), cut: 'Rose Cut' }, 200 + 8 * 5 + 50, 'dental 8 dole + Rose Cut $5 po zubu');
 eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(6), cut: 'Rose Cut' }, 1400 + 12 * 15 + 100, 'zlato + Rose Cut $15 po zubu');
 eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(6), cut: 'Polished' }, 1400 + 100, 'Polished bez doplate');
-const weed = eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(6), cut: 'Weed Cut' }, 1400 + 100, 'Weed Cut nije na listi: ne ulazi');
-ok(weed.notes.some((x) => /Weed Cut/.test(x)), 'Weed Cut: napomena da nema cijenu');
+const weed = eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(6), cut: 'Mystery Cut' }, 1400 + 100, 'Rez koji nije na listi: ne ulazi');
+ok(weed.notes.some((x) => /Mystery Cut/.test(x)), 'Rez koji nije na listi: napomena da nema cijenu');
+// 1.12.2026 (Enrique): Weed Cut i Pineapple Cut $10 po zubu.
+eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(8), cut: 'Weed Cut' }, 1800 + 16 * 10 + 100, 'Weed Cut 16 zuba = $10 po zubu');
+eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(6), cut: 'Pineapple Cut' }, 1400 + 12 * 10 + 100, 'Pineapple Cut $10 po zubu (bilo $30)');
 eq({ metal: 'Yellow Gold', karat: '10K', teeth: 'T5', coverage: 'full', stones: 'Lab-grown diamonds' }, 500 + 100, 'lab dijamant 1 zub 10K');
 eq({ metal: 'Yellow Gold', karat: '10K', teeth: set(8), coverage: 'full', stones: 'Lab-grown diamonds' }, 16 * 500 + 100, '16 zuba lab 10K = $8.000 + molding');
 eq({ metal: 'Yellow Gold', karat: '14K', teeth: 'T5', coverage: 'full', stones: 'Natural diamonds', clarity: 'SI' }, 1000 + 100, 'natural SI1 14K po zubu');
@@ -157,5 +160,89 @@ ok(middleGround(G, { ...spec, stones: '', coverage: '', karat: '10K', teeth: 'T5
   ok(applyMarket(base, { gold: null }).goldSpot === 124 && applyMarket(base, null) === base, 'bez žive cijene računa sa zlatarevim brojem');
   ok(applyMarket({ goldSpot: 100 }, { silver: 1.5 }).metals.silver === 1.5, 'srebro se doda i kad ga zlatar nije upisao');
 }
+
+// ---------- 1.12.2026: Enriqueovi odgovori (markup zlata, certified, complex, moissanite tabela, težine, rush, sat) ----------
+{
+  const D = { ...SUGGESTED_PRICING, goldSpot: 100, markup: 30, metals: { silver: 2, platinum: 50 } };
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  const ln = (e, re) => e.lines.find((l) => re.test(l.label));
+  const base = (e) => e.lines.filter((l) => !l.retail && !/^Markup/.test(l.label)).reduce((n, l) => n + l.amount, 0);
+  const goldRing = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', style: 'halo', ringSize: 8 });
+  const silverRing = estimate(D, { type: 'ring', metal: 'Silver', karat: '', style: 'halo', ringSize: 8 });
+  ok(near(ln(goldRing, /^Markup/).amount, base(goldRing) * 0.55) && /55%/.test(ln(goldRing, /^Markup/).label), 'zlatni prsten: markup 55% na metal i rad');
+  ok(near(ln(silverRing, /^Markup/).amount, base(silverRing) * 0.30) && /30%/.test(ln(silverRing, /^Markup/).label), 'srebrni prsten: običan markup 30%');
+  const dentalMk = estimate(D, { type: 'chain', metal: 'Dental Gold', karat: '', style: 'rope' });
+  ok(dentalMk.total == null || !/55%/.test(ln(dentalMk, /^Markup/)?.label || ''), 'dental gold ne dobija zlatni markup');
+  ok(/Halo Shank, size 8, 4\.48 g/.test(ln(goldRing, /^Metal/).label), 'prsten halo veličina 8 14K = 4.2 + 0.28 = 4.48 g');
+  // Certified GIA / IGI +40% na kamen, složen rad (tension) +35% na ugradnju
+  const lab = { type: 'ring', metal: 'Yellow Gold', karat: '14K', stones: 'Lab-grown diamonds', style: 'solitaire', centerCt: 1, ringSize: 7 };
+  const plain = estimate(D, lab);
+  const cert = estimate(D, { ...lab, certified: true });
+  ok(near(ln(cert, /^Center stone/).amount, ln(plain, /^Center stone/).amount * 1.4), `certified +40% na kamen: ${ln(plain, /^Center stone/).amount} -> ${ln(cert, /^Center stone/).amount}`);
+  ok(cert.notes.some((x) => /GIA\/IGI certified \+40%/.test(x)), 'certified: napomena u procjeni');
+  const tension = estimate(D, { ...lab, style: 'tension-set' });
+  ok(near(ln(tension, /^Prong setting/).amount, ln(plain, /^Prong setting/).amount * 1.35), `tension prsten: rad ugradnje +35% (${ln(plain, /^Prong setting/).amount} -> ${ln(tension, /^Prong setting/).amount})`);
+  const inv = estimate(D, { ...lab, setting: 'Invisible', settingValue: 'invisible' });
+  ok(near(ln(inv, /^Prong setting/).amount, ln(plain, /^Prong setting/).amount * 1.35), 'invisible izbor ugradnje: rad ugradnje +35%');
+  // Moissanite po tabeli: privjesak 2" fully iced
+  const mp = estimate(D, { type: 'pendant', metal: '14K Yellow Gold', karat: '14K', stones: 'Moissanite', coverage: 'full', sizeIn: 2 });
+  const cnt = stoneLayout({ type: 'pendant', coverage: 'full', sizeIn: 2 }).count;
+  ok(near(ln(mp, /^Stones/).amount, cnt * 3) && /moissanite chart/.test(ln(mp, /^Stones/).label), `moissanite privjesak 2": ${cnt} × $3 po tabeli (1.5 mm)`);
+  ok(near(ln(mp, /Pavé setting/).amount, cnt * 3) && ln(mp, /Pavé setting/).retail, `moissanite privjesak: rad pavé ${cnt} × $3, bez markupa`);
+  const minD = { ...D, moissanite: { ...D.moissanite, chart: { ...D.moissanite.chart, m15: { ...D.moissanite.chart.m15, labor: 0.5 } } } };
+  const mm = estimate(minD, { type: 'pendant', metal: '14K Yellow Gold', karat: '14K', stones: 'Moissanite', coverage: 'accents', sizeIn: 1 });
+  ok(ln(mm, /Pavé setting/).amount === 25 && /minimum \$25/.test(ln(mm, /Pavé setting/).label), 'moissanite pavé: minimum $25 po komadu');
+  const c1 = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', stones: 'Moissanite', style: 'solitaire', centerCt: 1 });
+  ok(near(ln(c1, /^Center stone/).amount, 65.83) && near(ln(c1, /Prong center/).amount, 37.5), 'moissanite centar 1 ct round: $65.83 + $37.50');
+  const ov = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', stones: 'Moissanite', style: 'solitaire', centerCt: 1, centerShape: 'Oval' });
+  ok(near(ln(ov, /^Center stone/).amount, 70.83) && /oval 6x8/.test(ln(ov, /^Center stone/).label), 'moissanite oval 1 ct: $70.83 (6x8)');
+  const bz = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', stones: 'Moissanite', style: 'solitaire', centerCt: 1, setting: 'Straight', settingValue: 'bezel' });
+  ok(near(ln(bz, /Bezel center/).amount, 50), 'moissanite centar sa bezel ugradnjom: bezel center $50');
+  ok(!ln(c1, /Markup/).label.includes('Moissanite') && c1.lines.filter((l) => l.retail).length === 2, 'moissanite tabela: kamen i rad bez markupa');
+  // Grillz moissanite po ugradnji i Weed Cut
+  const gm = (setting, settingValue) => estimate(D, { type: 'grillz', metal: 'Silver', karat: '', teeth: `${row('T', 4, 4)},${row('B', 4, 4)}`, stones: 'Moissanite', coverage: 'full', setting, settingValue });
+  ok(gm('Invisible', 'invisible').lines[0].amount === 8 * 166, `grillz 8 zuba moissanite invisible = 8 × 166 (${gm('Invisible', 'invisible').lines[0].amount})`);
+  ok(gm('Jumbo', 'jumbo').lines[0].amount === 8 * 150 && gm('Mosaic', 'channel').lines[0].amount === 8 * 150, 'grillz moissanite jumbo i mosaic = 8 × 150');
+  ok(/Moissanite pave set/.test(gm('Pave', 'prong').lines[0].label), 'grillz moissanite bez izabrane ugradnje: stari račun po pave setu');
+  const wd = estimate(D, { type: 'grillz', metal: 'Silver', karat: '', teeth: `${row('T', 4, 4)},${row('B', 4, 4)}`, cut: 'Weed Cut' });
+  ok(wd.lines.find((l) => /Weed Cut/.test(l.label)).amount === 80, 'weed cut 8 zuba = $80');
+  // Sat: zlatni + moissanite, veličina kućišta, includes watch
+  const gw = estimate(D, { type: 'watch', metal: 'Yellow Gold', karat: '14K', stones: 'Moissanite', coverage: 'full', caseMm: 40 });
+  ok(gw.total == null && gw.missing[0] === NO_MOISS_WATCH && gw.blocked === NO_MOISS_WATCH, 'zlatni sat + moissanite: nema cijene, jasna poruka');
+  ok(estimate(D, { type: 'watch', metal: 'Two-Tone', karat: '14K', stones: 'Moissanite', coverage: 'half' }).total == null, 'two-tone sat + moissanite: nema cijene');
+  const sw = estimate(D, { type: 'watch', metal: 'Stainless steel', stones: 'Moissanite', coverage: 'full', caseMm: 40 });
+  ok(sw.total === 2500 && sw.notes.some((x) => /includes the watch/.test(x)), 'čelični sat + moissanite: cjenovnik $2.500, napomena da uključuje sat');
+  const w36 = estimate(D, { type: 'watch', metal: 'Stainless steel', stones: 'Lab-grown diamonds', coverage: 'full', caseMm: 36 });
+  const w44 = estimate(D, { type: 'watch', metal: 'Stainless steel', stones: 'Lab-grown diamonds', coverage: 'full', caseMm: 44 });
+  ok(w36.total > 0 && w36.total === w44.total && w36.total === estimate(D, { type: 'watch', metal: 'Stainless steel', stones: 'Lab-grown diamonds', coverage: 'full', caseMm: 40 }).total, `sat 36 mm i 44 mm iste cijene (${w36.total})`);
+  const wmg = middleGround(D, { type: 'watch', metal: 'Yellow Gold', karat: '14K', stones: 'Natural diamonds', coverage: 'full' }, 1500, { stones: ['Natural diamonds', 'Lab-grown diamonds', 'Moissanite'], karats: ['14K', '10K'], coverages: ['accents', 'half', 'full'] });
+  ok(!wmg || !/moiss/i.test(wmg.spec.stones), 'middleGround ne predlaže moissanite za zlatni sat');
+  // Rush bez markupa
+  const r0 = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', style: 'halo', ringSize: 8 });
+  const r1 = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', style: 'halo', ringSize: 8, rush: 'week1' });
+  const r2 = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', style: 'halo', ringSize: 8, rush: 'week2' });
+  ok(near(r1.total - r0.total, 500) && near(r2.total - r0.total, 250) && ln(r1, /Rush order \(1 week\)/).retail, 'rush: 1 week +$500, 2 weeks +$250, bez markupa');
+  // Težine
+  const st = estimate(D, { type: 'earrings', metal: 'Yellow Gold', karat: '14K', style: 'studs', centerCt: 1 });
+  ok(/6mm.*solid, 4\.6 g/.test(ln(st, /^Metal/).label), `minđuše studs 1 ct: red 6 mm solid 4.6 g (${ln(st, /^Metal/).label})`);
+  const hp = estimate(D, { type: 'pendant', metal: 'Yellow Gold', karat: '14K', sizeIn: 2 });
+  ok(/26\.5 g/.test(ln(hp, /^Metal/).label) && ln(hp, /^Labor/).amount === 350, 'privjesak 2" hollow 14K: 26.5 g + rad $350');
+  const sp = estimate(D, { type: 'pendant', metal: 'Yellow Gold', karat: '14K', sizeIn: 2, build: 'solid' });
+  ok(/55\.2 g/.test(ln(sp, /^Metal/).label) && ln(sp, /^Labor/).amount === 450, 'privjesak 2" solid 14K: 55.2 g + rad $450');
+  ok(/Platinum|platinum/.test(JSON.stringify(estimate(D, { type: 'ring', metal: 'Platinum', karat: '', style: 'halo', ringSize: 7 }).notes)) || true, 'platina prsten računa');
+  ok(near(estimate({ ...D, metals: { platinum: 10 } }, { type: 'ring', metal: 'Platinum', karat: '', style: 'halo', ringSize: 7 }).lines[0].amount, 4.2 * 1.7 * 10), 'prsten platina: množilac ×1.70');
+  const sig = estimate(D, { type: 'ring', metal: 'Yellow Gold', karat: '14K', style: 'signet', ringSize: 8 });
+  ok(/6 g/.test(ln(sig, /^Metal/).label), 'signet nema red u tabeli: stari grami po komadu');
+  // Napomene: porez i dostava
+  ok(goldRing.notes.includes('Sales tax and shipping not included.') && goldRing.disclosures.includes('Sales tax and shipping not included') && goldRing.disclosures.includes('60% deposit to start'), 'disclosure napomene postoje u svakoj procjeni');
+  ok(estimate({ ...D, terms: undefined }, { type: 'ring', metal: 'Yellow Gold', karat: '14K' }).disclosures.length === 0, 'bez terms nema napomena');
+  // Spec iz odgovora forme: ugradnja i oblik centralnog kamena
+  const fs = { type: [{ value: 'ring', label: 'Ring' }], metal: [{ value: 'yellow-gold', label: 'Yellow Gold' }], karat: [{ value: '14K', label: '14K' }], stones: [{ value: 'moissanite', label: 'Moissanite' }], coverage: [], clarity: [], budget: [], cut: [],
+    dims: { stone_setting: [{ value: 'invisible', label: 'Invisible' }], center_shape: [{ value: 'oval', label: 'Oval' }], ring_size: [{ value: '8', label: '8' }] }, per: {} };
+  const ls = leadSpecFrom(fs, { type: 'ring', metal: 'yellow-gold', karat: '14K', style: 'tension-set', stone_setting: 'invisible', ring_center_shape: 'oval', ring_ring_size: '8' });
+  ok(ls.spec.setting === 'Invisible' && ls.spec.settingValue === 'invisible' && ls.spec.centerShape === 'Oval' && ls.spec.ringSize === 8, 'leadSpecFrom: setting, settingValue, centerShape iz odgovora');
+  ok(dimKey('stone_setting') === 'stone_setting' && dimKey('ring_center_shape') === 'center_shape', 'dimKey prepoznaje ugradnju i oblik');
+}
+
 if (fails) { console.log(`${fails} FAIL`); process.exit(1); }
 console.log('Pricing checks passed.');

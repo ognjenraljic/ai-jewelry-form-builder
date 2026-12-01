@@ -38,9 +38,11 @@ export const DISTRICT_GRILLZ = {
   additions: {
     'diamond cut': 5, 'diamond dust': 5, 'diamond cut n dust': 10, 'nugget cut': 10, 'perm cut': 5, 'starburst cut': 10,
     'open face': 50, 'heart open face': 50, 'rose cut': 15, 'extended fang': 25, plating: 50, enamel: 20, anodizing: 65,
-    'laser engraving': 150, 'custom 3d printed mold': 300, dripping: 80, 'leaf cut': 30, 'pineapple cut': 30,
+    'laser engraving': 150, 'custom 3d printed mold': 300, dripping: 80, 'leaf cut': 30, 'pineapple cut': 10, 'weed cut': 10,
   },
-  designs: { 'diamond cut': 5, 'diamond dust': 5, 'diamond cut n dust': 10, 'perm cut': 5, 'princess cut': 5, 'nugget cut': 5, 'rose cut': 5 },
+  designs: { 'diamond cut': 5, 'diamond dust': 5, 'diamond cut n dust': 10, 'perm cut': 5, 'princess cut': 5, 'nugget cut': 5, 'rose cut': 5, 'weed cut': 10, 'pineapple cut': 10 },
+  // Moissanite po ugradnji (Enrique, 1.12.2026): $ po iced zubu, zamjenjuje cijenu moissanite pave seta za tu ugradnju.
+  moissaniteSetting: { invisible: 166, jumbo: 150, mosaic: 150 },
 };
 // ---------- Districtova tabela dijamanata (Enrique, 27.11.2026) ----------
 // Maloprodajna cijena po JEDNOM kamenu (round brilliant, G-H, VS2-SI1) za svaku veličinu od 1.0 do 10.0 mm, i rad
@@ -143,14 +145,176 @@ export const DIAMOND_COLS = ['ct', 'natural', 'lab', 'pave', 'prong', 'bezel'];
 const mmKey = (mm) => `m${Math.round(mm * 10)}`;
 export const DISTRICT_DIAMOND_CHART = Object.fromEntries(DISTRICT_DIAMONDS.map(([mm, ...v]) => [mmKey(mm), Object.fromEntries(DIAMOND_COLS.map((c, i) => [c, v[i]]))]));
 // Pravila uz tabelu (iz Districtovih napomena): ocjena kamena, oblik, složen rad, platina, kupčevo kamenje, minimumi.
-export const DISTRICT_DIAMOND_RULES = { vvs: 20, si2: 15, fancy: 10, complex: 35, platinum: 25, customerStone: 10, paveMin: 75, paveMinLarge: 100, prongMin: 50, bezelMin: 50 };
+// 1.12.2026 (Enrique): fancy oblici bez popusta (0), GIA/IGI certifikat +40% na kamen, invisible i tension su složen rad (+complex % na rad ugradnje).
+export const DISTRICT_DIAMOND_RULES = { vvs: 20, si2: 15, fancy: 0, certified: 40, complex: 35, complexSettings: ['invisible', 'tension'], platinum: 25, customerStone: 10, paveMin: 75, paveMinLarge: 100, prongMin: 50, bezelMin: 50 };
 // Ostali rad ugradnje (Setting Labor Guide), po kamenu osim gdje piše; asistent i zlatar ih koriste za ručne ponude.
 export const DISTRICT_SETTING_EXTRA = { 'channel, stones up to 3 mm': 30, 'channel, stones 3 to 5 mm': 50, 'channel, minimum per row': 100, 'invisible or tension (quote per job)': 250, 'flush or gypsy, up to 3 mm': 20, 'flush, minimum per piece': 75, 're-tipping, per prong': 25, 'stone removal, per stone': 10 };
 // Sat od nerđajućeg čelika okovan moissanitom: gotove cijene (District 27.11.2026), bez markupa.
 export const DISTRICT_WATCH = { moissanite: { full: 2500, half: 1400, face: 800, bezel: 500, bracelet: 1200, all: 2500 } };
 
+// ---------- Moissanite tabela (District, 1.12.2026) ----------
+// Izvor: District Jewelers Moissanite 0.8-10mm HALVED (kolone Current / Halved Again, ne Original). Kamen i rad po kamenu,
+// kind = vrsta ugradnje (pave do 2.5 mm, accent prong 2.8-5 mm, center prong od 5.5 mm). Ključ m08 = 0.8 mm, m100 = 10.0 mm.
+// Maloprodajne cijene, markup se ne računa.
+export const DISTRICT_MOISSANITE = {
+  on: true,
+  chart: {
+    m08: { ct: 0.002, stone: 2, labor: 3, kind: 'pave' },
+    m10: { ct: 0.005, stone: 2.5, labor: 3, kind: 'pave' },
+    m12: { ct: 0.007, stone: 2.5, labor: 3, kind: 'pave' },
+    m13: { ct: 0.008, stone: 2.5, labor: 3, kind: 'pave' },
+    m15: { ct: 0.012, stone: 3, labor: 3, kind: 'pave' },
+    m18: { ct: 0.02, stone: 3.33, labor: 3, kind: 'pave' },
+    m20: { ct: 0.03, stone: 4.17, labor: 3, kind: 'pave' },
+    m22: { ct: 0.04, stone: 5, labor: 3, kind: 'pave' },
+    m25: { ct: 0.06, stone: 5.83, labor: 3, kind: 'pave' },
+    m28: { ct: 0.09, stone: 7.5, labor: 6.25, kind: 'accent' },
+    m30: { ct: 0.1, stone: 10.83, labor: 6.25, kind: 'accent' },
+    m35: { ct: 0.2, stone: 18.33, labor: 6.25, kind: 'accent' },
+    m40: { ct: 0.25, stone: 22.5, labor: 6.25, kind: 'accent' },
+    m45: { ct: 0.35, stone: 29.17, labor: 6.25, kind: 'accent' },
+    m50: { ct: 0.5, stone: 37.5, labor: 6.25, kind: 'accent' },
+    m55: { ct: 0.6, stone: 45.83, labor: 37.5, kind: 'center' },
+    m60: { ct: 0.8, stone: 54.17, labor: 37.5, kind: 'center' },
+    m65: { ct: 1, stone: 65.83, labor: 37.5, kind: 'center' },
+    m70: { ct: 1.2, stone: 79.17, labor: 37.5, kind: 'center' },
+    m75: { ct: 1.5, stone: 99.17, labor: 37.5, kind: 'center' },
+    m80: { ct: 2, stone: 125, labor: 37.5, kind: 'center' },
+    m85: { ct: 2.5, stone: 149.17, labor: 37.5, kind: 'center' },
+    m90: { ct: 3, stone: 182.5, labor: 37.5, kind: 'center' },
+    m95: { ct: 3.5, stone: 215.83, labor: 37.5, kind: 'center' },
+    m100: { ct: 4, stone: 249.17, labor: 37.5, kind: 'center' },
+  },
+  fancy: {
+    oval: [{ size: '5x7', mm: 5, ct: 0.7, stone: 60.83, labor: 6.25 }, { size: '6x8', mm: 6, ct: 1.0, stone: 70.83, labor: 37.5 }, { size: '7x9', mm: 7, ct: 1.5, stone: 104.17, labor: 37.5 }, { size: '8x10', mm: 8, ct: 2.0, stone: 132.5, labor: 37.5 }, { size: '8x11', mm: 8, ct: 2.5, stone: 157.5, labor: 37.5 }, { size: '9x12', mm: 9, ct: 3.5, stone: 232.5, labor: 37.5 }],
+    princess: [{ size: '5x5', mm: 5, ct: 0.75, stone: 54.17, labor: 6.25 }, { size: '5.5x5.5', mm: 5.5, ct: 1.0, stone: 65.83, labor: 37.5 }, { size: '6.5x6.5', mm: 6.5, ct: 1.5, stone: 99.17, labor: 37.5 }, { size: '7.5x7.5', mm: 7.5, ct: 2.0, stone: 125, labor: 37.5 }, { size: '8.5x8.5', mm: 8.5, ct: 3.0, stone: 182.5, labor: 37.5 }],
+    emerald: [{ size: '5x7', mm: 5, ct: 0.75, stone: 60.83, labor: 6.25 }, { size: '6x8', mm: 6, ct: 1.0, stone: 70.83, labor: 37.5 }, { size: '7x9', mm: 7, ct: 1.5, stone: 104.17, labor: 37.5 }, { size: '7x10', mm: 7, ct: 2.0, stone: 132.5, labor: 37.5 }, { size: '8x11', mm: 8, ct: 3.0, stone: 187.5, labor: 37.5 }],
+    cushion: [{ size: '5x5', mm: 5, ct: 0.75, stone: 60.83, labor: 6.25 }, { size: '6x6', mm: 6, ct: 1.0, stone: 70.83, labor: 37.5 }, { size: '7x7', mm: 7, ct: 1.5, stone: 104.17, labor: 37.5 }, { size: '8x8', mm: 8, ct: 2.0, stone: 132.5, labor: 37.5 }, { size: '9x9', mm: 9, ct: 3.0, stone: 187.5, labor: 37.5 }],
+    pear: [{ size: '5x7', mm: 5, ct: 0.75, stone: 60.83, labor: 6.25 }, { size: '6x8', mm: 6, ct: 1.0, stone: 70.83, labor: 37.5 }, { size: '7x9', mm: 7, ct: 1.5, stone: 104.17, labor: 37.5 }, { size: '8x10', mm: 8, ct: 2.0, stone: 132.5, labor: 37.5 }, { size: '9x12', mm: 9, ct: 3.5, stone: 232.5, labor: 37.5 }],
+    marquise: [{ size: '5x10', mm: 5, ct: 1.0, stone: 70.83, labor: 6.25 }, { size: '6x11', mm: 6, ct: 1.5, stone: 104.17, labor: 37.5 }, { size: '7x13', mm: 7, ct: 2.0, stone: 132.5, labor: 37.5 }],
+    radiant: [{ size: '5x6', mm: 5, ct: 0.75, stone: 60.83, labor: 6.25 }, { size: '6x7', mm: 6, ct: 1.0, stone: 70.83, labor: 37.5 }, { size: '7x8', mm: 7, ct: 1.5, stone: 104.17, labor: 37.5 }, { size: '8x9', mm: 8, ct: 2.0, stone: 132.5, labor: 37.5 }],
+    heart: [{ size: '5x5', mm: 5, ct: 0.75, stone: 64.17, labor: 6.25 }, { size: '6x6', mm: 6, ct: 1.0, stone: 74.17, labor: 37.5 }, { size: '7x7', mm: 7, ct: 1.5, stone: 108.33, labor: 37.5 }, { size: '8x8', mm: 8, ct: 2.0, stone: 137.5, labor: 37.5 }],
+    asscher: [{ size: '5x5', mm: 5, ct: 0.75, stone: 64.17, labor: 6.25 }, { size: '6x6', mm: 6, ct: 1.0, stone: 74.17, labor: 37.5 }, { size: '7x7', mm: 7, ct: 1.5, stone: 108.33, labor: 37.5 }],
+    baguette: [{ size: '3x5', mm: 3, ct: 0.25, stone: 22.5, labor: 6.25 }, { size: '4x6', mm: 4, ct: 0.5, stone: 37.5, labor: 6.25 }, { size: '4x8', mm: 4, ct: 0.75, stone: 57.5, labor: 6.25 }],
+    trillion: [{ size: '5x5', mm: 5, ct: 0.75, stone: 60.83, labor: 6.25 }, { size: '6x6', mm: 6, ct: 1.0, stone: 70.83, labor: 37.5 }, { size: '7x7', mm: 7, ct: 1.5, stone: 104.17, labor: 37.5 }],
+  },
+  labor: { pave: 3, accent: 6.25, center: 37.5, bezelCenter: 50, bezelAccent: 12.5, channel: 5, tennis: 3.75 },
+  min: { pave: 25, accent: 18.75, center: 37.5, bezelCenter: 50, bezelAccent: 18.75, channel: 25, tennis: 37.5 },
+};
+
+// ---------- Težine komada (District, 1.12.2026) ----------
+// Izvori: Earrings Weights Different Styles, Engagement Ring Shank Weights, Custom Pendants Hollow vs Solid Weights (xlsx).
+export const DISTRICT_WEIGHTS = {
+  on: true,
+  // Earrings Weight Chart: par u gramima, 14K; mm = prvi broj iz kolone Size / Dimension.
+  earrings: [
+    { style: 'Round Stud / Solitaire Stud', size: '3mm (0.12")', mm: 3, hollow: 1.2, solid: 2 },
+    { style: 'Round Stud / Solitaire Stud', size: '4mm (0.16")', mm: 4, hollow: 1.6, solid: 2.8 },
+    { style: 'Round Stud / Solitaire Stud', size: '5mm (0.20")', mm: 5, hollow: 2, solid: 3.6 },
+    { style: 'Round Stud / Solitaire Stud', size: '6mm (0.24")', mm: 6, hollow: 2.6, solid: 4.6 },
+    { style: 'Round Stud / Solitaire Stud', size: '7mm (0.28")', mm: 7, hollow: 3.2, solid: 5.8 },
+    { style: 'Round Stud / Solitaire Stud', size: '8mm (0.31")', mm: 8, hollow: 4, solid: 7.2 },
+    { style: 'Round Stud / Solitaire Stud', size: '10mm (0.39")', mm: 10, hollow: 5.4, solid: 9.8 },
+    { style: 'Halo Stud', size: '6mm center + halo (10mm total)', mm: 6, hollow: 2.8, solid: 5 },
+    { style: 'Halo Stud', size: '8mm center + halo (13mm total)', mm: 8, hollow: 3.8, solid: 6.8 },
+    { style: 'Halo Stud', size: '10mm center + halo (16mm total)', mm: 10, hollow: 5.2, solid: 9.4 },
+    { style: 'Cluster Stud', size: '10mm total', mm: 10, hollow: 2.4, solid: 4.4 },
+    { style: 'Cluster Stud', size: '12mm total', mm: 12, hollow: 3.2, solid: 5.8 },
+    { style: 'Cluster Stud', size: '15mm total', mm: 15, hollow: 4.4, solid: 8 },
+    { style: 'Thin Tube Hoop', size: '12mm (1/2") dia x 1.5mm tube', mm: 12, hollow: 1.4, solid: 2.2 },
+    { style: 'Thin Tube Hoop', size: '15mm (5/8") dia x 1.5mm tube', mm: 15, hollow: 1.7, solid: 2.7 },
+    { style: 'Thin Tube Hoop', size: '20mm (3/4") dia x 2mm tube', mm: 20, hollow: 2.2, solid: 3.8 },
+    { style: 'Thin Tube Hoop', size: '25mm (1") dia x 2mm tube', mm: 25, hollow: 2.8, solid: 4.8 },
+    { style: 'Thin Tube Hoop', size: '30mm (1 1/4") dia x 2mm tube', mm: 30, hollow: 3.4, solid: 5.8 },
+    { style: 'Thin Tube Hoop', size: '40mm (1 5/8") dia x 2.5mm tube', mm: 40, hollow: 4.6, solid: 8.2 },
+    { style: 'Thin Tube Hoop', size: '50mm (2") dia x 2.5mm tube', mm: 50, hollow: 5.8, solid: 10.4 },
+    { style: 'Thin Tube Hoop', size: '60mm (2 3/8") dia x 3mm tube', mm: 60, hollow: 7.4, solid: 13 },
+    { style: 'Chunky / Dome Hoop', size: '20mm dia x 4mm wide', mm: 20, hollow: 4, solid: 7 },
+    { style: 'Chunky / Dome Hoop', size: '25mm dia x 5mm wide', mm: 25, hollow: 5.2, solid: 9.2 },
+    { style: 'Chunky / Dome Hoop', size: '30mm dia x 6mm wide', mm: 30, hollow: 6.8, solid: 12 },
+    { style: 'Chunky / Dome Hoop', size: '40mm dia x 6mm wide', mm: 40, hollow: 9, solid: 16 },
+    { style: 'Chunky / Dome Hoop', size: '50mm dia x 8mm wide', mm: 50, hollow: 12, solid: 21 },
+    { style: 'Flat / Knife-Edge Hoop', size: '20mm dia x 3mm wide x 1.2mm thick', mm: 20, hollow: 2.6, solid: 4.4 },
+    { style: 'Flat / Knife-Edge Hoop', size: '30mm dia x 4mm wide x 1.2mm thick', mm: 30, hollow: 3.8, solid: 6.6 },
+    { style: 'Flat / Knife-Edge Hoop', size: '40mm dia x 5mm wide x 1.5mm thick', mm: 40, hollow: 5.4, solid: 9.4 },
+    { style: 'Flat / Knife-Edge Hoop', size: '50mm dia x 5mm wide x 1.5mm thick', mm: 50, hollow: 6.8, solid: 11.8 },
+    { style: 'Inside-Out / Diamond Hoop', size: '20mm dia', mm: 20, hollow: 3, solid: 5.2 },
+    { style: 'Inside-Out / Diamond Hoop', size: '25mm dia', mm: 25, hollow: 3.8, solid: 6.6 },
+    { style: 'Inside-Out / Diamond Hoop', size: '30mm dia', mm: 30, hollow: 4.8, solid: 8.4 },
+    { style: 'Inside-Out / Diamond Hoop', size: '40mm dia', mm: 40, hollow: 6.6, solid: 11.6 },
+    { style: 'Huggie Hoop', size: '10mm dia', mm: 10, hollow: 1.2, solid: 2 },
+    { style: 'Huggie Hoop', size: '12mm dia', mm: 12, hollow: 1.4, solid: 2.4 },
+    { style: 'Huggie Hoop', size: '15mm dia', mm: 15, hollow: 1.8, solid: 3 },
+    { style: 'Simple Drop / Teardrop', size: '20mm drop', mm: 20, hollow: 2, solid: 3.6 },
+    { style: 'Simple Drop / Teardrop', size: '30mm drop', mm: 30, hollow: 2.8, solid: 5 },
+    { style: 'Simple Drop / Teardrop', size: '40mm drop', mm: 40, hollow: 3.8, solid: 6.8 },
+    { style: 'Simple Drop / Teardrop', size: '50mm drop', mm: 50, hollow: 5, solid: 9 },
+    { style: 'Chandelier', size: '40mm drop', mm: 40, hollow: 5, solid: 9 },
+    { style: 'Chandelier', size: '50mm drop', mm: 50, hollow: 6.8, solid: 12.2 },
+    { style: 'Chandelier', size: '60mm drop', mm: 60, hollow: 8.6, solid: 15.4 },
+    { style: 'Chandelier', size: '75mm drop', mm: 75, hollow: 11, solid: 19.5 },
+    { style: 'Threader / Chain Drop', size: '60mm chain', mm: 60, hollow: 1.6, solid: 2.6 },
+    { style: 'Threader / Chain Drop', size: '90mm chain', mm: 90, hollow: 2.2, solid: 3.6 },
+    { style: 'Jacket / Ear Jacket', size: '15mm jacket + stud', mm: 15, hollow: 2.4, solid: 4.2 },
+    { style: 'Jacket / Ear Jacket', size: '20mm jacket + stud', mm: 20, hollow: 3.2, solid: 5.6 },
+    { style: 'Ear Cuff (no piercing)', size: '15mm', mm: 15, hollow: 1.8, solid: 3.2 },
+    { style: 'Ear Cuff (no piercing)', size: '20mm', mm: 20, hollow: 2.4, solid: 4.2 },
+    { style: 'Ear Climber', size: '20mm climber', mm: 20, hollow: 1.8, solid: 3.2 },
+    { style: 'Ear Climber', size: '30mm climber', mm: 30, hollow: 2.6, solid: 4.6 },
+    { style: 'Jumbo / Statement Stud', size: '20mm', mm: 20, hollow: 6, solid: 10.5 },
+    { style: 'Jumbo / Statement Stud', size: '25mm', mm: 25, hollow: 8, solid: 14 },
+    { style: 'Jumbo / Statement Stud', size: '30mm', mm: 30, hollow: 10.5, solid: 18.5 },
+  ],
+  // Shank Weight Chart: grami 14K žuto, veličina 7; +0.28 g po veličini (Weight by Ring Size).
+  ring: [
+    { style: 'Classic Solitaire', base7: 3.8, perSize: 0.28 },
+    { style: 'Knife-Edge Solitaire', base7: 4.1, perSize: 0.28 },
+    { style: 'Flat / Comfort-Fit', base7: 4.6, perSize: 0.28 },
+    { style: 'Domed / Half-Round', base7: 4, perSize: 0.28 },
+    { style: 'Cathedral', base7: 5.2, perSize: 0.28 },
+    { style: 'Pavé Shank', base7: 4.3, perSize: 0.28 },
+    { style: 'Channel-Set Shank', base7: 5.8, perSize: 0.28 },
+    { style: 'Split Shank', base7: 5, perSize: 0.28 },
+    { style: 'Twisted / Rope', base7: 5.4, perSize: 0.28 },
+    { style: 'Eternity Shank', base7: 6.2, perSize: 0.28 },
+    { style: 'Vintage / Milgrain', base7: 4.5, perSize: 0.28 },
+    { style: 'Tension / Modern', base7: 7.5, perSize: 0.28 },
+    { style: 'Halo Shank', base7: 4.2, perSize: 0.28 },
+    { style: 'Three-Stone Shank', base7: 5.6, perSize: 0.28 },
+    { style: 'Bypass / Bypass Twist', base7: 4.8, perSize: 0.28 },
+  ],
+  // Custom Pendants Hollow vs Solid: grami po veličini u inčima (medallion / bust), bail nije uključen (+3-8 g).
+  pendant: [
+    { in: 1, hollow: { '10k': 6, '14k': 6.5, '18k': 7.1 }, solid: { '10k': 12.4, '14k': 13.5, '18k': 14.7 } },
+    { in: 1.25, hollow: { '10k': 9.4, '14k': 10.2, '18k': 11.1 }, solid: { '10k': 19.5, '14k': 21.2, '18k': 23.1 } },
+    { in: 1.5, hollow: { '10k': 13.5, '14k': 14.7, '18k': 16 }, solid: { '10k': 28.2, '14k': 30.7, '18k': 33.5 } },
+    { in: 1.75, hollow: { '10k': 18.6, '14k': 20.2, '18k': 22 }, solid: { '10k': 38.7, '14k': 42.1, '18k': 45.9 } },
+    { in: 2, hollow: { '10k': 24.4, '14k': 26.5, '18k': 28.9 }, solid: { '10k': 50.8, '14k': 55.2, '18k': 60.2 } },
+    { in: 2.25, hollow: { '10k': 31, '14k': 33.7, '18k': 36.7 }, solid: { '10k': 64.6, '14k': 70.2, '18k': 76.5 } },
+    { in: 2.5, hollow: { '10k': 38.5, '14k': 41.8, '18k': 45.6 }, solid: { '10k': 80.1, '14k': 87.1, '18k': 94.9 } },
+    { in: 2.75, hollow: { '10k': 46.7, '14k': 50.8, '18k': 55.4 }, solid: { '10k': 97.4, '14k': 105.9, '18k': 115.4 } },
+    { in: 3, hollow: { '10k': 55.9, '14k': 60.8, '18k': 66.3 }, solid: { '10k': 116.6, '14k': 126.7, '18k': 138.1 } },
+    { in: 3.25, hollow: { '10k': 66, '14k': 71.7, '18k': 78.2 }, solid: { '10k': 137.4, '14k': 149.4, '18k': 162.8 } },
+    { in: 3.5, hollow: { '10k': 76.9, '14k': 83.6, '18k': 91.1 }, solid: { '10k': 160.2, '14k': 174.1, '18k': 189.8 } },
+    { in: 3.75, hollow: { '10k': 88.7, '14k': 96.4, '18k': 105.1 }, solid: { '10k': 184.8, '14k': 200.9, '18k': 219 } },
+    { in: 4, hollow: { '10k': 101.4, '14k': 110.2, '18k': 120.1 }, solid: { '10k': 211.2, '14k': 229.6, '18k': 250.3 } },
+    { in: 4.5, hollow: { '10k': 129.5, '14k': 140.8, '18k': 153.5 }, solid: { '10k': 269.9, '14k': 293.4, '18k': 319.8 } },
+    { in: 5, hollow: { '10k': 161.5, '14k': 175.5, '18k': 191.3 }, solid: { '10k': 336.4, '14k': 365.7, '18k': 398.6 } },
+  ],
+  mult: { '10k': 0.92, '14k': 1, '18k': 1.08, '22k': 1.18, platinum: 1.85, silver: 0.72, palladium: 0.85 },
+  ringMult: { white: 1.02, rose: 1.02, '18k': 1.1, platinum: 1.7, palladium: 0.92, '10k': 0.92 },
+  pendantLabor: { hollow: 350, solid: 450 },
+  pendantDefault: 'hollow',
+};
+
+// Districtova pravila (Enrique, 1.12.2026): cijena sata uključuje sat, veličina kućišta ne mijenja cijenu, nema moissanita na zlatnom ili two-tone satu.
+export const DISTRICT_WATCH_RULES = { includesWatch: true, caseSizeFixed: true, noMoissaniteOnGold: true };
+// Hitne narudžbe (fiksna naknada, bez markupa) i uslovi ponude.
+export const DISTRICT_RUSH = { week1: 500, week2: 250 };
+export const DISTRICT_TERMS = { deposit: 60, depositNote: 'Full payment is welcome.', taxShipping: true, financing: 'Financing available in store.' };
+
 export const SUGGESTED_PRICING = {
-  goldSpot: 124, markup: 30,
+  goldSpot: 124, markup: 30, markupGold: 55,
   metals: { platinum: 50, silver: 2, 'sterling silver': 2, 'dental gold': 45 },
   grams: { pendant: 12, ring: 6, chain: 25, bracelet: 20, earrings: 4 },
   // Sat: rad za bust-down (otvaranje, priprema površine za kamenje, poliranje, sklapanje); kamenje i ugradnja posebno.
@@ -168,6 +332,12 @@ export const SUGGESTED_PRICING = {
   diamondRules: DISTRICT_DIAMOND_RULES,
   settingExtra: DISTRICT_SETTING_EXTRA,
   watch: DISTRICT_WATCH,
+  moissanite: DISTRICT_MOISSANITE,
+  weights: DISTRICT_WEIGHTS,
+  watchRules: DISTRICT_WATCH_RULES,
+  rush: DISTRICT_RUSH,
+  terms: DISTRICT_TERMS,
+  offer: { discount: 0 },
 };
 
 // ---------- Računanje po tabeli dijamanata (27.11.2026) ----------
@@ -191,11 +361,29 @@ function gradeFactor(pricing, spec) {
   return { k: 1 };
 }
 const isPlatinum = (spec) => /platinum/i.test(spec.metal || '');
-// Rad ugradnje po kamenu sa minimumom po komadu; platina +X% na rad.
+// Složen rad (Enrique 1.12.2026): invisible i tension ugradnja (izbor ugradnje ili stil prstena, npr. tension-set) = rad ugradnje × (1 + complex %).
+const settingText = (spec) => `${spec.setting || ''} ${spec.settingValue || ''} ${spec.style || ''}`.toLowerCase();
+export function complexFactor(pricing, spec) {
+  const r = RULES(pricing);
+  const list = (Array.isArray(r.complexSettings) ? r.complexSettings : []).map((x) => String(x).toLowerCase()).filter(Boolean);
+  const t = settingText(spec);
+  const hit = list.find((x) => t.includes(x));
+  if (!hit || !(Number(r.complex) > 0)) return { k: 1 };
+  return { k: 1 + Number(r.complex) / 100, hit, pct: Number(r.complex), note: `${cap(hit)} setting is complex work: setting labor +${r.complex}%` };
+}
+const cap = (t) => String(t || '').replace(/^./, (c) => c.toUpperCase());
+// GIA / IGI certifikat (kupac traži certificirani kamen): cijena kamena iz tabele dijamanata × (1 + certified %).
+function certFactor(pricing, spec) {
+  if (!spec.certified || !diamondKind(spec.stones)) return { k: 1 };
+  const c = Number(RULES(pricing).certified);
+  return c > 0 ? { k: 1 + c / 100, note: `GIA/IGI certified +${c}% on the stone price (diamond chart)` } : { k: 1 };
+}
+// Rad ugradnje po kamenu sa minimumom po komadu; platina +X% na rad; složena ugradnja +complex %.
 function settingLabor(pricing, row, count, kind = 'pave', spec = {}) {
   const r = RULES(pricing);
-  const each = (Number(row[kind]) || 0) * (isPlatinum(spec) ? 1 + r.platinum / 100 : 1);
-  const min = kind === 'pave' ? (row.mm > 4 ? r.paveMinLarge : r.paveMin) : kind === 'prong' ? r.prongMin : r.bezelMin;
+  const cx = complexFactor(pricing, spec).k;
+  const each = (Number(row[kind]) || 0) * (isPlatinum(spec) ? 1 + r.platinum / 100 : 1) * cx;
+  const min = (kind === 'pave' ? (row.mm > 4 ? r.paveMinLarge : r.paveMin) : kind === 'prong' ? r.prongMin : r.bezelMin) * cx;
   const raw = each * count;
   return { each, total: Math.max(raw, min || 0), min: raw < (min || 0) ? min : 0 };
 }
@@ -334,6 +522,11 @@ function plainGrillz(g, rows, col, fangs) {
   return { amount, label: `${name}, ${parts.join(' + ')}` };
 }
 
+// Izbor ugradnje iz forme (Pave / Straight / Invisible / Jumbo / Mosaic) -> ključ cijene moissanita po zubu.
+export function moissSetting(spec) {
+  const t = `${spec?.setting || ''} ${spec?.settingValue || ''}`.toLowerCase();
+  return /invisible/.test(t) ? 'invisible' : /jumbo/.test(t) ? 'jumbo' : /mosaic|channel/.test(t) ? 'mosaic' : null;
+}
 // Led: cijena po zubu iz tabele (zub sa kamenjem, metal uključen). Moissanite = srebrni pave setovi.
 function icedGrillz(g, rows, col, spec, plain) {
   const n = rows.top + rows.bottom;
@@ -345,6 +538,21 @@ function icedGrillz(g, rows, col, spec, plain) {
   // Srebro bez svoje cijene u moissanite redu ide preko srebrnih pave setova (ti setovi su baš srebro), nikad preko
   // 14K reda (District 22.11.2026: srebrni grillz je pisao "(14K) + Silver difference").
   const moiss = g?.iced?.moissanite;
+  // Moissanite po ugradnji (Enrique 1.12.2026): invisible / jumbo / mosaic imaju cijenu po iced zubu; zamjenjuje cijenu seta.
+  const ms = /moissanite/.test(st) ? moissSetting(spec) : null;
+  const msPrice = ms ? num(g?.moissaniteSetting?.[ms]) : null;
+  if (msPrice) {
+    let amount = msPrice * n;
+    let label = `Moissanite, ${ms} setting: ${n} × ${money(msPrice)}`;
+    if (col !== 'silver') {
+      const silver = plainGrillz(g, rows, 'silver', spec.style === 'fangs');
+      if (silver.amount == null || plain.amount == null) return { missing: `${name} moissanite price` };
+      amount += plain.amount - silver.amount;
+      label += ` + ${name} instead of silver`;
+      notes.push(`Moissanite ${ms} price is per tooth in silver; ${name} adds the plain ${name} vs silver difference`);
+    }
+    return { amount, label, notes };
+  }
   const moissPerTooth = /moissanite/.test(st) && (num(moiss?.[col]) || (col !== 'silver' && num(moiss?.['14k'])));
   if (/moissanite/.test(st) && !moissPerTooth) {
     const set = g?.moissanite;
@@ -431,10 +639,181 @@ export function estimateGrillz(pricing, spec) {
   return { total: lines.reduce((s, l) => s + l.amount, 0), lines, missing, notes };
 }
 
+// ---------- Moissanite po tabeli (District 1.12.2026) ----------
+const money2 = (n) => `$${(Math.round(Number(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+export { money2 };
+export const moissKind = (mm) => (mm <= 2.5 ? 'pave' : mm <= 5 ? 'accent' : 'center');
+export function moissRows(pricing) {
+  const m = pricing?.moissanite;
+  if (!m || m.on === false || !m.chart || typeof m.chart !== 'object') return null;
+  const rows = Object.entries(m.chart).map(([k, v]) => ({ mm: Number(k.slice(1)) / 10, ...v }))
+    .filter((r) => r.mm > 0 && num(r.stone)).map((r) => ({ ...r, kind: r.kind || moissKind(r.mm) })).sort((a, b) => a.mm - b.mm);
+  return rows.length ? rows : null;
+}
+const isBezel = (spec) => /bezel/i.test(`${spec.setting || ''} ${spec.settingValue || ''}`);
+const KIND_NAME = { pave: 'Pavé', accent: 'Prong accent', center: 'Prong center', bezelAccent: 'Bezel accent', bezelCenter: 'Bezel center' };
+// Rad ugradnje moissanita: center = centralni kamen (prong center, bezel kad je ugradnja bezel), inače po vrsti reda (pavé do 2.5 mm,
+// prong accent do 5 mm); minimum po komadu iz tabele rada. Platina +%, složena ugradnja +% kao kod dijamanata.
+function moissLabor(pricing, row, count, spec, center) {
+  const m = pricing.moissanite || {};
+  const bezel = isBezel(spec);
+  const k = center ? (bezel ? 'bezelCenter' : 'center') : row.kind === 'accent' && bezel ? 'bezelAccent' : row.kind;
+  const base = center || !(Number(row.labor) > 0) || k !== row.kind ? Number(m.labor?.[k]) || 0 : Number(row.labor);
+  const cx = complexFactor(pricing, spec);
+  const f = (isPlatinum(spec) ? 1 + RULES(pricing).platinum / 100 : 1) * cx.k;
+  const each = base * f;
+  const min = (Number(m.min?.[k]) || 0) * f;
+  const raw = each * count;
+  return { each, total: Math.max(raw, min), min: raw < min ? min : 0, name: KIND_NAME[k] || k, cx };
+}
+
+// ---------- Težine iz tabela (District 1.12.2026) ----------
+// Prsten: grami po stilu šanka (14K žuto, veličina 7) + perSize po veličini × množilac metala. Minđuše: par u gramima po stilu i veličini
+// (studs po mm centralnog kamena, hoops hollow). Privjesak: grami po inčima, hollow ili solid, 10K/14K/18K. Bail nije uključen.
+const fnum = (v, d) => (Number(v) > 0 ? Number(v) : d);
+function ctToMm(pricing, ct) {
+  const rows = diamondRows(pricing) || moissRows(pricing);
+  return rows ? rowByCt(rows, ct).mm : Math.round(Math.cbrt(ct / 0.0042) * 10) / 10;
+}
+function ringShankName(spec) {
+  const st = key(spec.style);
+  const band = key(spec.band);
+  if (/eternity/.test(st)) return 'Eternity Shank';
+  if (/tension/.test(st)) return 'Tension / Modern';
+  if (/split/.test(st)) return 'Split Shank';
+  if (/twist/.test(st)) return 'Twisted / Rope';
+  if (/cathedral/.test(st)) return 'Cathedral';
+  if (/three.?stone/.test(st)) return 'Three-Stone Shank';
+  if (/toi/.test(st)) return 'Bypass / Bypass Twist';
+  if (/vintage|art.?deco/.test(st)) return 'Vintage / Milgrain';
+  if (/signet/.test(st)) return null;
+  if (/split/.test(band)) return 'Split Shank';
+  if (/pav/.test(band) || /pav/.test(st)) return 'Pavé Shank';
+  if (/halo/.test(st)) return 'Halo Shank';
+  if (/solitaire|bezel|cluster/.test(st)) return 'Classic Solitaire';
+  return null;
+}
+function ringFactor(w, spec) {
+  const m = key(spec.metal);
+  const k = key(spec.karat).replace(/\s/g, '');
+  const rm = w.ringMult || {};
+  const mu = w.mult || {};
+  if (/platinum/.test(m)) return fnum(rm.platinum, fnum(mu.platinum, 0)) || null;
+  if (/palladium/.test(m)) return fnum(rm.palladium, fnum(mu.palladium, 0)) || null;
+  if (/silver|925|stainless|steel/.test(m) || /silver|925/.test(k)) return fnum(mu.silver, 0.72);
+  if (/gold|two.?tone/.test(m) && !/dental/.test(m)) {
+    if (k === '10k') return fnum(rm['10k'], fnum(mu['10k'], 0.92));
+    if (k === '18k') return fnum(rm['18k'], 1.1);
+    if (k === '22k' || k === '24k') return fnum(mu[k], 0) || null;
+    return /white|rose/.test(m) ? fnum(rm.white, 1.02) : 1;
+  }
+  return null;
+}
+// Množilac metala vs 14K za minđuše i privjeske (xlsx Karat & Metal Multiplier).
+function metalMult(w, spec) {
+  const m = key(spec.metal);
+  const k = key(spec.karat).replace(/\s/g, '');
+  const mu = w.mult || {};
+  if (/platinum/.test(m)) return fnum(mu.platinum, 1.85);
+  if (/palladium/.test(m)) return fnum(mu.palladium, 0.85);
+  if (/silver|925|stainless|steel/.test(m) || /silver|925/.test(k)) return fnum(mu.silver, 0.72);
+  if (/gold|two.?tone/.test(m) && !/dental/.test(m)) return k && mu[k] != null ? fnum(mu[k], 1) : 1;
+  return null;
+}
+const EAR_STYLES = { studs: ['Round Stud / Solitaire Stud', false], hoops: ['Thin Tube Hoop', true], drops: ['Simple Drop / Teardrop', false], cluster: ['Cluster Stud', false] };
+const EAR_MM = { studs: { small: 5, medium: 7, statement: 10 }, hoops: { small: 20, medium: 30, statement: 50 }, drops: { small: 20, medium: 30, statement: 50 }, cluster: { small: 10, medium: 12, statement: 15 } };
+const r2g = (x) => Math.round(x * 100) / 100;
+export function weightInfo(pricing, spec) {
+  const w = pricing?.weights;
+  if (!w?.on || /dental/i.test(spec?.metal || '')) return null;
+  const t = spec.type;
+  if (t === 'ring') {
+    const name = ringShankName(spec);
+    const row = name && (w.ring || []).find((r) => r.style === name);
+    const f = ringFactor(w, spec);
+    if (!row || !f) return null;
+    const size = Number(spec.ringSize) > 0 ? Number(spec.ringSize) : DIM_DEFAULTS.ring.ringSize;
+    const g = r2g((Number(row.base7) + (size - 7) * fnum(row.perSize, 0.28)) * f);
+    return g > 0 ? { grams: g, text: `Ring: ${name}, size ${size}`, note: `Ring weight from the shank chart: ${name} size ${size} (${g} g${f !== 1 ? `, metal × ${f}` : ''}). Center and side stones are not in this weight.` } : null;
+  }
+  if (t === 'earrings') {
+    const sk = /stud/i.test(spec.style || '') ? 'studs' : /hoop/i.test(spec.style || '') ? 'hoops' : /drop/i.test(spec.style || '') ? 'drops' : /cluster/i.test(spec.style || '') ? 'cluster' : null;
+    const f = metalMult(w, spec);
+    if (!sk || !f) return null;
+    const [name, hollow] = EAR_STYLES[sk];
+    const rows = (w.earrings || []).filter((r) => r.style === name);
+    if (!rows.length) return null;
+    const size = String(spec.earSize || DIM_DEFAULTS.earrings.earSize).toLowerCase();
+    const want = sk === 'studs' && Number(spec.centerCt) > 0 ? ctToMm(pricing, Number(spec.centerCt)) : EAR_MM[sk][size] || EAR_MM[sk].medium;
+    const row = rows.reduce((b, r) => (Math.abs(r.mm - want) < Math.abs(b.mm - want) ? r : b), rows[0]);
+    const g = r2g(Number(hollow ? row.hollow : row.solid) * f);
+    return g > 0 ? { grams: g, text: `Earrings: ${name} ${row.size}, pair, ${hollow ? 'hollow' : 'solid'}`, note: `Earrings weight from the earrings chart (pair, ${hollow ? 'hollow' : 'solid'}, 14K × ${f}).` } : null;
+  }
+  if (t === 'pendant') {
+    const rows = [...(w.pendant || [])].filter((r) => Number(r.in) > 0).sort((a, b) => a.in - b.in);
+    if (!rows.length) return null;
+    const inch = Number(spec.sizeIn) > 0 ? Number(spec.sizeIn) : DIM_DEFAULTS.pendant.sizeIn;
+    const row = rows.reduce((b, r) => (Math.abs(r.in - inch) < Math.abs(b.in - inch) ? r : b), rows[0]);
+    const build = spec.build === 'solid' || spec.build === 'hollow' ? spec.build : w.pendantDefault === 'solid' ? 'solid' : 'hollow';
+    const k = key(spec.karat).replace(/\s/g, '');
+    const m = key(spec.metal);
+    const gold = /gold|two.?tone/.test(m) && !/dental/.test(m);
+    const col = gold && ['10k', '14k', '18k'].includes(k) ? k : '14k';
+    const f = gold && (['10k', '14k', '18k'].includes(k) || !k) ? 1 : metalMult(w, spec);
+    const base = Number(row[build]?.[col]);
+    if (!f || !(base > 0)) return null;
+    const g = r2g(base * f);
+    const lab = num(w.pendantLabor?.[build]);
+    return { grams: g, text: `Pendant: ${row.in}" ${build}`, ...(lab ? { labor: lab, laborText: `${build} pendant` } : {}), note: `Pendant weight from the ${build} chart (${row.in}"). The bail is not included (add 3-8 g).` };
+  }
+  return null;
+}
+
 // spec: { type, metal, karat, stones, coverage, cut, units } (natpisi; units = broj zuba kod grillza, inače 1).
-// Vraća { total, lines, missing } ; total je null dok nešto što je potrebno nije upisano.
-export function estimate(pricing, spec) {
-  if (spec.type === 'grillz') return estimateGrillz(pricing, spec);
+// Vraća { total, lines, missing, notes, disclosures } ; total je null dok nešto što je potrebno nije upisano.
+// Dodatna polja specifikacije koja bira zlatar u kartici ponude: rush ('' | 'week1' | 'week2'), certified (bool), build ('hollow' | 'solid').
+export const NO_MOISS_WATCH = 'Moissanite is not offered on gold or two-tone watches (lab or natural diamonds instead)';
+export function estimate(pricing, spec0) {
+  const rules = pricing?.watchRules || {};
+  let spec = spec0;
+  const extra = [];
+  if (spec0.type === 'watch') {
+    // Veličina kućišta ne mijenja cijenu sata (Enrique): broj kamenova kao za podrazumijevano kućište.
+    if (rules.caseSizeFixed && Number(spec0.caseMm) > 0 && Number(spec0.caseMm) !== DIM_DEFAULTS.watch.caseMm) { spec = { ...spec0, caseMm: 0 }; extra.push(`Case size does not change the watch price (priced as ${DIM_DEFAULTS.watch.caseMm} mm).`); }
+    if (rules.noMoissaniteOnGold && isGold(spec.metal) && spec.coverage && /moissanite/i.test(spec.stones || '')) return withExtras(pricing, spec, { total: null, lines: [], missing: [NO_MOISS_WATCH], notes: [], blocked: NO_MOISS_WATCH });
+  }
+  const res = spec.type === 'grillz' ? estimateGrillz(pricing, spec) : estimateCore(pricing, spec);
+  res.notes = [...(res.notes || []), ...extra];
+  return withExtras(pricing, spec, res);
+}
+// Hitna narudžba (fiksna naknada, bez markupa) i napomene uz svaku procjenu: porez i dostava nisu uključeni, plaćanje.
+function withExtras(pricing, spec, res) {
+  const t = pricing?.terms;
+  res.disclosures = termsLines(pricing);
+  if (t && t.taxShipping !== false) res.notes = [...(res.notes || []), 'Sales tax and shipping not included.'];
+  if (res.total != null && spec.rush && pricing?.rush) {
+    const fee = num(pricing.rush[spec.rush]);
+    if (fee) {
+      res.lines = [...res.lines, { label: `Rush order (${spec.rush === 'week1' ? '1 week' : '2 weeks'})`, amount: fee, retail: true }];
+      res.total += fee;
+    }
+  }
+  if (res.total != null && spec.type === 'watch' && pricing?.watchRules?.includesWatch) res.notes = [...(res.notes || []), 'Price includes the watch.'];
+  return res;
+}
+// Kratke izjave ispod cijene ("Sales tax and shipping not included · Financing available in store · 60% deposit to start").
+export function termsLines(pricing) {
+  const t = pricing?.terms;
+  if (!t || typeof t !== 'object') return [];
+  const out = [];
+  if (t.taxShipping !== false) out.push('Sales tax and shipping not included');
+  const fin = String(t.financing || '').replace(/[.\s]+$/, '').trim();
+  if (fin) out.push(fin);
+  if (Number(t.deposit) > 0) out.push(`${Number(t.deposit)}% deposit to start`);
+  return out;
+}
+export const termsLine = (pricing) => termsLines(pricing).join(' · ');
+function estimateCore(pricing, spec) {
   const missing = [];
   const lines = [];
   const units = spec.type === 'grillz' ? Math.max(1, spec.units || 0) : 1;
@@ -442,28 +821,32 @@ export function estimate(pricing, spec) {
   // Lanac i narukvica (25.11.2026): grami iz 14K kataloga po stilu, širini i dužini kad je katalog uključen.
   const cwAll = chainWeight(pricing, spec);
   const cw = cwAll && !cwAll.out ? cwAll : null;
-  const grams = cw ? cw.grams : num(pricing?.grams?.[spec.type]);
+  // Težine prstena, minđuša i privjeska iz tabela (District 1.12.2026) kad su uključene; bez reda ostaje grami po komadu.
+  const wt = !cw ? weightInfo(pricing, spec) : null;
+  const grams = cw ? cw.grams : wt ? wt.grams : num(pricing?.grams?.[spec.type]);
   const ppg = metalPerGram(pricing, spec.metal, spec.karat);
   // Sat (22.11.2026): bez grama se okiva kupčev sat, pa nema metala; grami se upisuju samo za novo kućište ili narukvicu.
   const ownWatch = spec.type === 'watch' && !grams;
   if (!grams && !ownWatch) missing.push(`grams${per} for ${spec.type}`);
   if (!ppg && !ownWatch) missing.push(`price per gram of ${spec.metal || 'the metal'}${spec.karat ? ` ${spec.karat}` : ''}`);
-  if (grams && ppg) lines.push({ label: cw ? `Metal: ${cw.text}, ${grams} g × ${money(ppg)}/g` : `Metal: ${+(grams * units).toFixed(1)} g × ${money(ppg)}/g`, amount: grams * units * ppg });
+  if (grams && ppg) lines.push({ label: cw ? `Metal: ${cw.text}, ${grams} g × ${money(ppg)}/g` : wt ? `Metal: ${wt.text}, ${grams} g × ${money(ppg)}/g` : `Metal: ${+(grams * units).toFixed(1)} g × ${money(ppg)}/g`, amount: grams * units * ppg });
   const notes = [];
   // Sat sa moissanitom po gotovom cjenovniku: cijena već uključuje rad, kamenje i ugradnju.
   const flat = spec.stones && spec.coverage ? watchFlat(pricing, spec) : null;
-  const labor = num(pricing?.labor?.[spec.type]);
+  const labor = wt?.labor ?? num(pricing?.labor?.[spec.type]);
   // Sat sa prirodnim ili lab dijamantima (27.11.2026): kamenje po tabeli dijamanata, a ugradnja i rad po cjenovniku sata
   // (isti posao kao moissanite). Tabela sama bi računala pavé $15 × ~1.600 kamenova, što nije cijena bust-downa.
   const watchWork = !flat && spec.type === 'watch' && spec.coverage && diamondKind(spec.stones) && diamondRows(pricing) ? watchFlat(pricing, { ...spec, stones: 'Moissanite' }) : null;
   if (flat) { lines.push({ label: flat.label, amount: flat.amount, retail: true }); notes.push('Watch price list (stainless steel): includes stones, setting and labor, no markup.'); }
   else if (watchWork) { lines.push({ label: `Setting and labor, ${watchWork.what} (watch price list)`, amount: watchWork.amount, retail: true }); notes.push('Diamond watch: stones from the diamond chart, setting and labor from the watch price list (the same work as a moissanite watch).'); }
-  else if (labor) lines.push({ label: `Labor${units > 1 ? `: ${units} × ${money(labor)}` : ''}`, amount: labor * units });
+  else if (labor) lines.push({ label: wt?.labor ? `Labor: ${wt.laborText}` : `Labor${units > 1 ? `: ${units} × ${money(labor)}` : ''}`, amount: labor * units });
   else missing.push(`labor${per} for ${spec.type}`);
   const dia = diamondKind(spec.stones) ? diamondRows(pricing) : null;
   const kind = diamondKind(spec.stones);
+  const moissOn = !dia && spec.type !== 'watch' && /moissanite/i.test(spec.stones || '') ? moissRows(pricing) : null;
   if (cwAll) notes.push(cw ? `Weight from the chain catalog: ${cw.note}` : cwAll.note);
-  if (ownWatch) notes.push("Customer's own watch: no metal included. Add grams for watches in Weight and labor to price a new case or bracelet.");
+  if (wt?.note) notes.push(wt.note);
+  if (ownWatch && !pricing?.watchRules?.includesWatch) notes.push("Customer's own watch: no metal included. Add grams for watches in Weight and labor to price a new case or bracelet.");
   if (flat) { /* kamenje je u cijeni sata */ }
   else if (spec.stones && spec.coverage && dia) {
     // Po Districtovoj tabeli: cijena po kamenu za tu veličinu × broj kamenova, plus rad ugradnje po kamenu (maloprodaja, bez markupa).
@@ -471,11 +854,24 @@ export function estimate(pricing, spec) {
     const row = rowByMm(dia, lay.d);
     const g = gradeFactor(pricing, spec);
     if (g.note) notes.push(g.note);
-    const per = (Number(row[kind]) || 0) * g.k;
+    const cert = certFactor(pricing, spec);
+    if (cert.note) notes.push(cert.note);
+    const per = (Number(row[kind]) || 0) * g.k * cert.k;
     const name = kind === 'natural' ? 'natural diamonds' : 'lab diamonds';
     lines.push({ label: `Stones: about ${lay.count.toLocaleString('en-US')} × ${row.mm} mm ${name} × ${money(per)} each (diamond chart)`, amount: lay.count * per, retail: true });
     const lab = settingLabor(pricing, row, lay.count, 'pave', spec);
-    if (!watchWork) lines.push({ label: lab.min ? `Pavé setting: minimum ${money(lab.min)} per piece` : `Pavé setting: ${lay.count.toLocaleString('en-US')} × ${money(lab.each)}${isPlatinum(spec) ? ' (platinum +' + RULES(pricing).platinum + '%)' : ''}`, amount: lab.total, retail: true });
+    const cx = complexFactor(pricing, spec);
+    if (cx.note && !watchWork) notes.push(cx.note);
+    if (!watchWork) lines.push({ label: lab.min ? `Pavé setting: minimum ${money2(lab.min)} per piece` : `Pavé setting: ${lay.count.toLocaleString('en-US')} × ${money2(lab.each)}${isPlatinum(spec) ? ' (platinum +' + RULES(pricing).platinum + '%)' : ''}`, amount: lab.total, retail: true });
+    notes.push(lay.note);
+  } else if (spec.stones && spec.coverage && moissOn) {
+    // Moissanite po Districtovoj tabeli (1.12.2026): cijena po kamenu za tu veličinu × broj kamenova + rad ugradnje po vrsti (pavé, prong accent).
+    const lay = stoneLayout(spec);
+    const row = rowByMm(moissOn, lay.d);
+    lines.push({ label: `Stones: about ${lay.count.toLocaleString('en-US')} × ${row.mm} mm moissanite × ${money2(row.stone)} each (moissanite chart)`, amount: lay.count * row.stone, retail: true });
+    const lab = moissLabor(pricing, row, lay.count, spec, false);
+    lines.push({ label: lab.min ? `${lab.name} setting: minimum ${money2(lab.min)} per piece` : `${lab.name} setting: ${lay.count.toLocaleString('en-US')} × ${money2(lab.each)}`, amount: lab.total, retail: true });
+    if (lab.cx.note) notes.push(lab.cx.note);
     notes.push(lay.note);
   } else if (spec.stones && spec.coverage) {
     const row = pricing?.stones?.[key(spec.stones)];
@@ -503,10 +899,27 @@ export function estimate(pricing, spec) {
     const each = round2(center.ct / count);
     const row = rowByCt(dia, each);
     const g = gradeFactor(pricing, spec);
-    const per = (Number(row[kind]) || 0) * g.k;
+    const cert = certFactor(pricing, spec);
+    if (cert.note && !notes.includes(cert.note)) notes.push(cert.note);
+    const per = (Number(row[kind]) || 0) * g.k * cert.k;
     lines.push({ label: `${center.label}: ${count > 1 ? `2 × ` : ''}${row.ct} ct (${row.mm} mm) × ${money(per)} (diamond chart)`, amount: per * count, retail: true });
     const lab = settingLabor(pricing, row, count, 'prong', spec);
-    lines.push({ label: `Prong setting: ${count} × ${money(lab.each)}${lab.min ? `, minimum ${money(lab.min)}` : ''}`, amount: lab.total, retail: true });
+    const cxc = complexFactor(pricing, spec);
+    if (cxc.note && !notes.includes(cxc.note)) notes.push(cxc.note);
+    lines.push({ label: `Prong setting: ${count} × ${money2(lab.each)}${lab.min ? `, minimum ${money2(lab.min)}` : ''}`, amount: lab.total, retail: true });
+  } else if (center && /moissanite/i.test(spec.stones || '') && moissRows(pricing)) {
+    // Centralni moissanite po tabeli: okrugli po karatu, fancy oblik iz tabele oblika po najbližem karatu; rad center prong (bezel: bezel center).
+    const mr = moissRows(pricing);
+    const count = spec.type === 'earrings' ? 2 : 1;
+    const each = round2(center.ct / count);
+    const shape = key(spec.centerShape);
+    const fl = shape && shape !== 'round' ? (pricing.moissanite.fancy?.[shape] || []).filter((x) => num(x.stone) && num(x.ct)) : [];
+    const pick = fl.length ? fl.reduce((b, x) => (Math.abs(x.ct - each) < Math.abs(b.ct - each) ? x : b), fl[0]) : rowByCt(mr, each);
+    const what = fl.length ? `${shape} ${pick.size}` : `${pick.mm} mm`;
+    lines.push({ label: `${center.label}: ${count > 1 ? '2 × ' : ''}${pick.ct} ct moissanite (${what}) × ${money2(pick.stone)} (moissanite chart)`, amount: pick.stone * count, retail: true });
+    const lab = moissLabor(pricing, pick, count, spec, true);
+    lines.push({ label: `${lab.name} setting: ${count} × ${money2(lab.each)}${lab.min ? `, minimum ${money2(lab.min)}` : ''}`, amount: lab.total, retail: true });
+    if (lab.cx.note) notes.push(lab.cx.note);
   } else if (center) {
     const row = pricing?.stones?.[key(spec.stones)] || pricing?.stones?.default;
     const perCt = num(row?.center);
@@ -522,9 +935,11 @@ export function estimate(pricing, spec) {
   const sub = lines.reduce((n, l) => n + l.amount, 0);
   // Tabela dijamanata i cjenovnik sata su već maloprodajne cijene: markup ide samo na metal i rad.
   const base = lines.filter((l) => !l.retail).reduce((n, l) => n + l.amount, 0);
-  const markup = Number(pricing?.markup) > 0 ? Number(pricing.markup) : 0;
+  // Zlato i two-tone (ne dental) imaju svoj markup (Enrique 1.12.2026: 55% na sve što je zlato); ostali metali običan markup.
+  const goldMk = isGold(spec.metal) && Number(pricing?.markupGold) > 0;
+  const markup = goldMk ? Number(pricing.markupGold) : Number(pricing?.markup) > 0 ? Number(pricing.markup) : 0;
   const mk = (base * markup) / 100;
-  if (markup && mk > 0) lines.push({ label: base < sub ? `Markup ${markup}% (metal and labor)` : `Markup ${markup}%`, amount: mk });
+  if (markup && mk > 0) lines.push({ label: goldMk ? `Markup ${markup}% (gold: metal and labor)` : base < sub ? `Markup ${markup}% (metal and labor)` : `Markup ${markup}%`, amount: mk });
   return { total: sub + mk, lines, missing, notes };
 }
 
@@ -789,7 +1204,9 @@ export function middleGround(pricing, spec, budgetHigh, choices = {}) {
   const steps = [
     () => cur.coverage && /natural/i.test(cur.stones || '') && clarityRank(cur.clarity) != null
       && (choices.clarities || []).filter((x) => clarityRank(x) != null && clarityRank(x) < clarityRank(cur.clarity)).map((x) => ({ ...cur, clarity: x })),
-    () => cur.coverage && (choices.stones || []).filter((x) => key(x) !== key(cur.stones) && stoneRank(x) < stoneRank(cur.stones)).map((x) => ({ ...cur, stones: x })),
+    // Nikad moissanite za zlatni ili two-tone sat (District 1.12.2026: nije u ponudi).
+    () => cur.coverage && (choices.stones || []).filter((x) => key(x) !== key(cur.stones) && stoneRank(x) < stoneRank(cur.stones)
+      && !(cur.type === 'watch' && pricing?.watchRules?.noMoissaniteOnGold && isGold(cur.metal) && /moiss/i.test(x))).map((x) => ({ ...cur, stones: x })),
     () => cur.karat && (choices.karats || []).filter((x) => PURITY[key(x)] && PURITY[key(x)] < (PURITY[key(cur.karat)] || 0)).map((x) => ({ ...cur, karat: x })),
     () => (choices.metals || []).filter((x) => key(x) !== key(cur.metal) && metalTone(x) === tone && !(/dental/i.test(x) && iced))
       .map((x) => (/dental/i.test(x) ? { ...cur, metal: x, karat: '', stones: '', coverage: '', ice: '', iceParts: '' } : { ...cur, metal: x })),
@@ -872,7 +1289,7 @@ export const iceKey = (s) => s?.ice || s?.coverage || '';
 
 // Veličina komada iz odgovora (22.11.2026): polja forme sa prefiksom komada (chain_length, ring_ring_size...) se
 // svode na ključ (length, ring_size...) u pricingAnswers kao d_<ključ>; ovdje natpis izbora postaje broj.
-export const DIM_FIELDS = ['ring_size', 'length', 'width', 'size', 'case_size', 'band', 'carat', 'stone_size'];
+export const DIM_FIELDS = ['ring_size', 'length', 'width', 'size', 'case_size', 'band', 'carat', 'stone_size', 'center_shape', 'stone_setting'];
 export function dimKey(id) {
   const k = String(id || '').replace(/^(ring|chain|bracelet|pendant|earrings|watch|grillz)_/, '');
   if (/^stone_size/.test(k)) return 'stone_size';
@@ -889,6 +1306,9 @@ function dimsFrom(dims, a) {
   if (t === 'ring' && n(label('ring_size'))) out.ringSize = n(label('ring_size'));
   if (t === 'ring' && n(label('carat'))) out.centerCt = n(label('carat'));
   if (t === 'ring' && label('band')) out.band = label('band');
+  // Oblik centralnog kamena i ugradnja (prong / bezel / invisible / jumbo...): bitni za cijenu moissanita i složen rad.
+  if (t === 'ring' && label('center_shape')) out.centerShape = label('center_shape');
+  if (raw.stone_setting) { out.setting = label('stone_setting'); out.settingValue = raw.stone_setting; }
   if ((t === 'chain' || t === 'bracelet') && n(label('length'))) out.lengthIn = n(label('length'));
   if ((t === 'chain' || t === 'bracelet') && n(label('width'))) out.widthMm = n(label('width'));
   if (t === 'pendant' && n(label('size'))) out.sizeIn = n(label('size'));
@@ -914,6 +1334,11 @@ export function specDiff(ls, spec) {
   add('Ice', coverLabel(iceKey(a), ls), coverLabel(iceKey(spec), ls));
   if (a.coverage || spec.coverage) add('Stones', a.coverage ? a.stones : '', spec.coverage ? spec.stones : '');
   if (/natural/i.test(spec.stones) || /natural/i.test(a.stones)) add('Clarity', /natural/i.test(a.stones) && a.coverage ? a.clarity : '', /natural/i.test(spec.stones) && spec.coverage ? spec.clarity : '');
+  // Hitna narudžba, certifikat i izrada privjeska koje zlatar dodaje u kartici ponude.
+  const RL = { week1: '1 week', week2: '2 weeks' };
+  add('Rush', RL[a.rush] || '', RL[spec.rush] || '');
+  add('Certified', a.certified ? 'GIA / IGI' : '', spec.certified ? 'GIA / IGI' : '');
+  if (a.type === 'pendant' && (a.build || spec.build)) add('Build', a.build || '', spec.build || '');
   if (a.type === 'grillz') {
     const ra = rowsOf(a.teeth), rb = rowsOf(spec.teeth);
     add('Teeth', `${ra.top} top + ${ra.bottom} bottom`, `${rb.top} top + ${rb.bottom} bottom`);

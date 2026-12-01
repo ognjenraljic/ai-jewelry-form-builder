@@ -4,7 +4,8 @@ import { initMetals, openMetals, metalsView } from './metals.js';
 import { initWorkflows, openWorkflows, workflowsView } from './workflows.js';
 import { flowBox, summaryFromFlow } from './leadflow.js';
 import { initCalculator, openCalculator, syncCalculator, calculatorOn } from './calculator.js';
-import { estimate, stoneLayout, applyMarket, isLive, MARKET_METALS, middleGround, LEVELS, PIECES, SUGGESTED_PRICING, GRILLZ_COLS, ICED_COLS, key as pkey, money, leadSpecFrom, isGold, isDental, rowsOf, coverLabel, specDiff, quoteBody, iceKey, iceFields, parseBudget, CHAIN_CATALOG, chainLine, chainWeight, defaultChainLine } from '/pricing.js';
+import { estimate, stoneLayout, applyMarket, isLive, MARKET_METALS, middleGround, LEVELS, PIECES, SUGGESTED_PRICING, GRILLZ_COLS, ICED_COLS, key as pkey, money, leadSpecFrom, isGold, isDental, rowsOf, coverLabel, specDiff, quoteBody, iceKey, iceFields, parseBudget, CHAIN_CATALOG, chainLine, chainWeight, defaultChainLine, diamondKind, termsLine } from '/pricing.js';
+import { moissViews, weightsView, watchRulesView, quoteTermsView, readExtra } from './pricing-extra.js';
 import { artFor, optionArt, styleArt } from '/option-art.js';
 import { onboardingProblems } from '/onboarding-check.js';
 import { SUGGESTED, suggestOptions } from '/option-suggestions.js';
@@ -202,18 +203,29 @@ function priceControl(key, q, est) {
 function qChips(key, field, label, options, cur) {
   if (!options.length) return '';
   if (options.length > 6) return `<label class="qf"><span class="qf-l">${label}</span><select class="in qsel" data-q="${esc(key)}" data-qf="${field}">${options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-  return `<div class="qf" role="group" aria-label="${esc(label)}"><span class="qf-l">${label}</span><div class="qchips">${options.map(([v, t]) => `<button type="button" class="qchip ${String(v) === String(cur) ? 'on' : ''}" aria-pressed="${String(v) === String(cur)}" data-q="${esc(key)}" data-qf="${field}" data-qv="${esc(v)}">${esc(t)}</button>`).join('')}</div></div>`;
+  // Treći član opcije = razlog zašto je onemogućena (hover), npr. moissanite na zlatnom satu.
+  return `<div class="qf" role="group" aria-label="${esc(label)}"><span class="qf-l">${label}</span><div class="qchips">${options.map(([v, t, why]) => `<button type="button" class="qchip ${String(v) === String(cur) ? 'on' : ''}" aria-pressed="${String(v) === String(cur)}" data-q="${esc(key)}" data-qf="${field}" data-qv="${esc(v)}" ${why ? `disabled aria-disabled="true" title="${esc(why)}"` : ''}>${esc(t)}</button>`).join('')}</div></div>`;
 }
 function qStepper(key, field, label, n) {
   return `<div class="qf qstep"><span class="qf-l">${label}</span><div class="qstepper"><button type="button" data-q="${esc(key)}" data-qf="${field}" data-qd="-1" ${n ? '' : 'disabled'} aria-label="Fewer ${label.toLowerCase()} teeth">&minus;</button><b aria-live="polite">${n}</b><button type="button" data-q="${esc(key)}" data-qf="${field}" data-qd="1" ${n < 10 ? '' : 'disabled'} aria-label="More ${label.toLowerCase()} teeth">+</button></div></div>`;
 }
 
 function quoteControls(key, ls, spec) {
+  const pr = PR() || {};
   const metals = ls.choices.metals.map((m) => [m, m]);
   const karats = ls.choices.karats.filter((k) => !/silver|925/i.test(k)).map((k) => [k, k]);
   const iceOpts = [['', 'Not iced'], ...ls.opts.coverage];
-  const stones = ls.choices.stones.map((x) => [x, x]);
+  // Zlatni i two-tone sat nema moissanite (District 1.12.2026): opcija je onemogućena, razlog u hoveru.
+  const noMoiss = spec.type === 'watch' && pr.watchRules?.noMoissaniteOnGold && isGold(spec.metal);
+  const stones = ls.choices.stones.map((x) => (noMoiss && /moissanite/i.test(x) ? [x, x, 'Moissanite is not offered on gold or two-tone watches (lab or natural diamonds instead)'] : [x, x]));
   const clar = ls.opts.clarity.map((x) => [x, x]);
+  // Hitna narudžba, GIA / IGI certifikat (samo lab i prirodni dijamanti) i izrada privjeska (hollow / solid).
+  const rush = pr.rush || {};
+  const rushOpts = Number(rush.week1) > 0 || Number(rush.week2) > 0 ? [['', 'None'], ...(Number(rush.week1) > 0 ? [['week1', `1 week +${money(rush.week1)}`]] : []), ...(Number(rush.week2) > 0 ? [['week2', `2 weeks +${money(rush.week2)}`]] : [])] : [];
+  const certPct = Number({ ...SUGGESTED_PRICING.diamondRules, ...(pr.diamondRules || {}) }.certified) || 0;
+  const certOpts = diamondKind(spec.stones) && spec.coverage && certPct > 0 ? [['', 'No'], ['yes', `GIA / IGI +${certPct}%`]] : [];
+  const buildOn = spec.type === 'pendant' && pr.weights?.on && !isDental(spec.metal);
+  const buildOpts = buildOn ? [['hollow', 'Hollow'], ['solid', 'Solid']] : [];
   const cuts = ls.opts.cut.map((x) => [x, x]);
   const grillz = spec.type === 'grillz';
   const r = rowsOf(spec.teeth);
@@ -225,6 +237,9 @@ function quoteControls(key, ls, spec) {
     ${spec.coverage && stones.length ? qChips(key, 'stones', 'Stones', stones, spec.stones) : ''}
     ${spec.coverage && /natural/i.test(spec.stones) && clar.length ? qChips(key, 'clarity', 'Clarity', clar, spec.clarity) : ''}
     ${grillz && !spec.coverage && cuts.length ? qChips(key, 'cut', 'Cut', cuts, spec.cut || cuts[0][0]) : ''}
+    ${buildOpts.length ? qChips(key, 'build', 'Pendant build', buildOpts, spec.build || (pr.weights.pendantDefault === 'solid' ? 'solid' : 'hollow')) : ''}
+    ${certOpts.length ? qChips(key, 'certified', 'Certified', certOpts, spec.certified ? 'yes' : '') : ''}
+    ${rushOpts.length ? qChips(key, 'rush', 'Rush', rushOpts, spec.rush || '') : ''}
   </div>`;
 }
 
@@ -464,8 +479,8 @@ function offerBox(l, ls, key) {
   const sub = picked ? (diff.length ? 'Adjusted from what the customer picked' : 'What the customer picked') : diff.length ? `${diff.length} change${diff.length === 1 ? '' : 's'} from the customer's picks` : 'Same as the customer picked';
   const head = `<div class="calc-head"><p class="calc-sub">${sub}</p>${changed ? `<button type="button" class="qreset" data-act="quote-reset" data-q="${esc(key)}">Reset</button>` : badge ? `<span class="qbadge">${badge}</span>` : ''}</div>`;
   const num = est.total == null
-    ? `<p class="calc-empty">Missing in your prices: ${est.missing.map(esc).join(', ')}.</p>${picked ? '<button type="button" class="btn small" data-tab="pricing">Set prices</button>' : ''}`
-    : `<p class="calc-num" data-qk="${esc(key)}" data-count="${Math.round(fin)}" data-from="${Math.round(q.animFrom ?? fin)}">${money(q.animFrom ?? fin)}</p><div class="bm-wrap">${budgetMeter(fin, ls.budget, ls.budgetLabel) || (ls.budgetLabel ? `<p class="calc-diff">Budget ${esc(ls.budgetLabel)}</p>` : '')}</div>${priceControl(key, q, est)}`;
+    ? (est.blocked ? `<p class="calc-empty calc-blocked">${esc(est.blocked)}.</p>` : `<p class="calc-empty">Missing in your prices: ${est.missing.map(esc).join(', ')}.</p>${picked ? '<button type="button" class="btn small" data-tab="pricing">Set prices</button>' : ''}`)
+    : `<p class="calc-num" data-qk="${esc(key)}" data-count="${Math.round(fin)}" data-from="${Math.round(q.animFrom ?? fin)}">${money(q.animFrom ?? fin)}</p><div class="bm-wrap">${budgetMeter(fin, ls.budget, ls.budgetLabel) || (ls.budgetLabel ? `<p class="calc-diff">Budget ${esc(ls.budgetLabel)}</p>` : '')}</div>${priceControl(key, q, est)}${est.disclosures?.length ? `<p class="calc-terms">${esc(est.disclosures.join(' · '))}</p>` : ''}`;
   const tags = diff.length ? `<ul class="qdiff" aria-label="Changed from the customer's picks">${diff.map((c) => `<li><span>${esc(c.what)}</span>${esc(c.from)} <i aria-hidden="true">→</i> <b>${esc(c.to)}</b></li>`).join('')}</ul>` : '';
   const controls = quoteControls(key, ls, q.spec);
   const gen = est.total != null || q.msg != null || q.busy
@@ -563,7 +578,9 @@ function quoteEdit(key, field, value, delta) {
     const bottom = field === 'bottom' ? rowIds('B', n, orig.bottomIds) : rowIds('B', r.bottom, r.bottomIds);
     s.teeth = [...top, ...bottom].join(',');
     s.units = top.length + bottom.length;
-  } else s[field] = value;
+  } else if (field === 'certified') { if (value === 'yes') s.certified = true; else delete s.certified; }
+  else if (field === 'build') { if (value === (PR().weights?.pendantDefault === 'solid' ? 'solid' : 'hollow')) delete s.build; else s.build = value; }
+  else s[field] = value;
   if (field === 'metal') {
     if (isDental(value)) { s.coverage = ''; s.stones = ''; s.karat = ''; }
     else if (isGold(value) && !s.karat) s.karat = ls.choices.karats.find((k) => !/silver|925/i.test(k)) || '';
@@ -1223,8 +1240,10 @@ function diamondRulesView(pr) {
   return `<div class="pcard2"><h3>Chart rules</h3>
       ${row('vvs', 'Better grade', '%', 'D-F color, VVS, IF, Flawless: added to the chart price')}
       ${row('si2', 'Lower grade', '%', 'I-J color, SI2, I1: taken off the chart price')}
-      ${row('fancy', 'Fancy shapes', '%', 'oval, emerald, princess, pear, cushion vs round')}
-      ${row('complex', 'Complex work', '%', 'invisible, tension, halo, eternity: added to labor')}
+      ${row('fancy', 'Fancy shapes discount', '%', 'oval, emerald, princess, pear, cushion vs round; 0 = no discount')}
+      ${row('certified', 'GIA / IGI certified', '%', 'added to the stone price compared to the regular chart')}
+      ${row('complex', 'Complex work', '%', 'added to setting labor for the settings listed below')}
+      <label class="prow"><span>Complex settings<small>words, separated by commas, matched in the setting and ring style</small></span><input class="in pin-text" type="text" maxlength="120" data-plist="diamondRules.complexSettings" value="${esc((r.complexSettings || []).join(', '))}" placeholder="invisible, tension" /></label>
       ${row('platinum', 'Platinum labor', '%', 'added to setting labor on platinum pieces')}
       ${row('customerStone', 'Customer stone fee', '$', 'per stone the customer brings')}</div>
     <div class="pcard2"><h3>Minimum labor per piece</h3>
@@ -1254,7 +1273,8 @@ function watchView(pr) {
       <div class="pcard2"><h3>Natural and lab diamond watches</h3>
         <p class="hint">Stones come from the diamond chart (price per stone × the stones that cover the watch), setting and labor from this price list, the same work as a moissanite watch. The chart alone would add pavé labor for every one of about 1,600 stones.</p>
         <div class="wex" data-wex aria-live="polite">${watchExamples(PR())}</div></div>
-    </div>`;
+    </div>
+    <div class="pgap">${watchRulesView(pr)}</div>`;
 }
 function watchExamples(pr) {
   const base = { type: 'watch', metal: 'Stainless steel', caseMm: 40 };
@@ -1270,6 +1290,12 @@ function renderPriceExamples() {
   if (w) w.innerHTML = watchExamples(pr);
   const el = app.querySelector('[data-pex]');
   if (el) el.innerHTML = stoneExample(pexStones(), pr);
+  for (const tr of app.querySelectorAll('[data-mrow]')) {
+    const c = tr.querySelector('[data-minst]');
+    if (c) { const st = Number(tr.querySelector('[data-price$=".stone"]')?.value) || 0; const lb = Number(tr.querySelector('[data-price$=".labor"]')?.value) || 0; c.textContent = st || lb ? `$${(Math.round((st + lb) * 100) / 100).toLocaleString('en-US')}` : ''; }
+    const f = tr.querySelector('[data-minst-fancy]');
+    if (f) { const st = Number(tr.querySelector('[data-price$=".stone"]')?.value) || 0; const cl = Number(app.querySelector('[data-price="moissanite.labor.center"]')?.value) || 0; f.textContent = st ? `$${(Math.round((st + cl) * 100) / 100).toLocaleString('en-US')}` : ''; }
+  }
   for (const tr of app.querySelectorAll('[data-dia-row]')) {
     const n = Number(tr.querySelector('[data-price$=".natural"]')?.value); const l = Number(tr.querySelector('[data-price$=".lab"]')?.value);
     const c = tr.querySelector('[data-dia-save]'); if (c) c.textContent = n > 0 && l > 0 ? `${Math.round((1 - l / n) * 100)}%` : '';
@@ -1309,6 +1335,7 @@ function pricingView() {
       ${grid('Bottom or top only, $', '', ['fangs', '2', '3', '4', '6', '8', '10', '12'], 'grillz.row', GRILLZ_COLS, (r) => (r === 'fangs' ? '2 fangs & backbar' : `${r} teeth`))}
       ${grid('Diamond iced teeth, $ per tooth', 'Price for one iced tooth. 18K and platinum use the 14K price plus the metal difference. Leave Moissanite empty to price moissanite from the pave sets below.', ['lab', 'natural si1', 'natural vvs1', 'moissanite'], 'grillz.iced', ICED_COLS, (r) => (r === 'lab' ? 'Lab diamond' : r === 'natural si1' ? 'Natural diamond SI1' : r === 'natural vvs1' ? 'Natural diamond VVS1' : 'Moissanite'))}
       <div class="pcard2"><h3>Moissanite & silver iced out sets, pave, $</h3>${['6', '8', '10'].map((r) => `<label class="prow"><span>${r} x ${r}</span>${inp(`grillz.moissanite.${r}`, g.moissanite?.[r])}</label>`).join('')}</div>
+      <div class="pcard2"><h3>Moissanite by setting, $ per tooth</h3><p class="hint">Silver iced tooth with moissanite for each setting the customer can pick. It replaces the pave set price for that setting; gold adds the gold vs silver difference.</p>${[['invisible', 'Invisible'], ['jumbo', 'Jumbo'], ['mosaic', 'Mosaic']].map(([k, l]) => `<label class="prow"><span>${l}</span>${inp(`grillz.moissaniteSetting.${k}`, g.moissaniteSetting?.[k])}</label>`).join('')}</div>
       <div class="pcard2"><h3>Dental gold (non-precious), $</h3>${['6', '8', '10'].map((r) => `<div class="prow2"><b>${r} teeth</b><label><span>Set ${r} on ${r}</span>${inp(`grillz.dental.set.${r}`, g.dental?.set?.[r])}</label><label><span>Bottom or top</span>${inp(`grillz.dental.row.${r}`, g.dental?.row?.[r])}</label></div>`).join('')}</div>
       <div class="pcard2"><h3>Molding fee, $</h3><label class="prow"><span>Gold, silver, platinum</span>${inp('grillz.molding.metal', g.molding?.metal)}</label><label class="prow"><span>Dental gold</span>${inp('grillz.molding.dental', g.molding?.dental)}</label></div>
       ${list('Additions, $ per tooth', '', addKeys, 'grillz.additions', cap)}
@@ -1319,15 +1346,18 @@ function pricingView() {
         <p class="hint">Live = today's market price per gram (updates on its own); Custom = your own price. Grillz use their own price list, not these.</p>
         ${MARKET_METALS.map((m) => mktRow(m, pr)).join('')}
         <p class="hint">Gold metals use the gold price × karat purity (10K, 14K, 18K) unless you set their own price in the next card.</p>
-        <label class="prow"><span>Markup, %<small>on metal and labor; the diamond chart and the watch price list are already retail</small></span>${inp('markup', pr.markup)}</label></div>
+        <label class="prow"><span>Gold markup, %<small>gold, white gold, rose gold and two-tone (not dental gold): on metal and labor</small></span>${inp('markupGold', pr.markupGold)}</label>
+        <label class="prow"><span>Markup on other metals, %<small>silver, platinum and the rest: on metal and labor. Fixed prices (diamond and moissanite charts, watch and grillz price lists, rush fees) have no markup</small></span>${inp('markup', pr.markup)}</label></div>
       <div class="pcard2"><h3>Metal price per gram, $</h3>${metals.map((m) => { const mk = mktOf(m); return `<label class="prow"><span>${esc(m)}</span>${mk ? mktInp(mk, `metals.${pkey(m)}`, pr.metals?.[pkey(m)], /sterling|925/i.test(m) ? 0.925 : 1) : inp(`metals.${pkey(m)}`, pr.metals?.[pkey(m)], /gold|two.?tone/i.test(m) && !/dental/i.test(m) ? 'from gold price' : '')}</label>`; }).join('') || '<p class="hint">No metals in your forms yet.</p>'}</div>
-      <div class="pcard2"><h3>Weight and labor</h3>${pieces.includes('watch') ? '<p class="hint">Watch: leave grams empty when you ice the customer\'s own watch (no metal in the price). Watch labor is used only when the watch price list has no price for that choice.</p>' : ''}${pieces.map((pc) => `<div class="prow2"><b>${esc(pc[0].toUpperCase() + pc.slice(1))}</b><label><span>Grams</span>${inp(`grams.${pc}`, pr.grams?.[pc], pc === 'watch' ? 'own watch' : '')}</label><label><span>Labor, $</span>${inp(`labor.${pc}`, pr.labor?.[pc])}</label></div>`).join('') || '<p class="hint">No pieces in your forms yet.</p>'}</div>
-    </div>`;
+      <div class="pcard2"><h3>Weight and labor</h3><p class="hint">Grams per piece. Rings, earrings and pendants use the weight charts below when they are on.</p>${pieces.includes('watch') ? '<p class="hint">Watch: leave grams empty when you ice the customer\'s own watch (no metal in the price). Watch labor is used only when the watch price list has no price for that choice.</p>' : ''}${pieces.map((pc) => `<div class="prow2"><b>${esc(pc[0].toUpperCase() + pc.slice(1))}</b><label><span>Grams</span>${inp(`grams.${pc}`, pr.grams?.[pc], pc === 'watch' ? 'own watch' : '')}</label><label><span>Labor, $</span>${inp(`labor.${pc}`, pr.labor?.[pc])}</label></div>`).join('') || '<p class="hint">No pieces in your forms yet.</p>'}</div>
+    </div>
+    ${weightsView(pr)}`;
   const stonesPane = `${diamondChartView(pr)}
     <div class="prules pgap">${diamondRulesView(pr)}</div>
+    ${moissViews(pr)}
     <div class="pgrid2 pgap">
-      <div class="pcard2 pwide pstones"><h3>Moissanite and other stones, $ per carat</h3>
-        <p class="hint">Stones that are not natural or lab diamonds (and every stone when the chart is off) are priced per carat: the estimate works out how many stones cover the piece at its size, how big they are and how many carats that makes. Center stone = the ring's center stone and stud earrings.</p>
+      <div class="pcard2 pwide pstones"><h3>Other stones, $ per carat</h3>
+        <p class="hint">Stones with no chart (moissanite when its chart is off, and every stone when the diamond chart is off) are priced per carat: the estimate works out how many stones cover the piece at its size, how big they are and how many carats that makes. Center stone = the ring's center stone and stud earrings.</p>
         <div class="pst-grid"><div class="pst-table">
           <div class="ptable pt-modern" style="grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr))"><span class="pt-h"></span><span class="pt-h">Small stones</span><span class="pt-h">Center stone</span>
           ${[...stones, 'Default (no stone type chosen)'].map((st) => { const k = /^default/i.test(st) ? 'default' : pkey(st); return `<span class="pt-r">${esc(st)}</span>${inp(`stones.${k}.ct`, pr.stones?.[k]?.ct)}${inp(`stones.${k}.center`, pr.stones?.[k]?.center)}`; }).join('')}
@@ -1352,7 +1382,8 @@ function pricingView() {
       <label class="prow"><span>Gold may move by, % <small>more than this and you send the new price yourself</small></span>${inp('offer.metalmove', pr.offer?.metalmove, '3')}</label>
       <label class="prow"><span>Discount on the refreshed quote, %</span>${inp('offer.discount', pr.offer?.discount, '0')}</label>
       <p class="hint">When the offer expires the customer's options are locked and they can press "Request a refreshed quote". You get a notification. After the hours above the new price unlocks on its own if gold moved less than the % above; otherwise send them a new quote.</p></div>
-    <div class="pcard2 pwide pinfo palerts"><h3>New lead alerts and first message</h3>
+    ${quoteTermsView(pr)}
+    <div class="pcard2 pwide pinfo palerts pgap"><h3>New lead alerts and first message</h3>
       ${P.me.mail ? '' : '<p class="hint pwarn">Email sending is not switched on yet. Your JewelryLead team turns it on; what you save here starts working then.</p>'}
       <label class="prow"><span>Email me about every new lead</span><input class="in" type="text" data-notify="alertEmails" placeholder="you@store.com, sales@store.com" value="${esc((pr.alertEmails || []).join(', '))}" /></label>
       <p class="hint">Up to 5 addresses, separated by commas. Each alert has the customer's details, their design page and the ready quote message. Reply to the alert to answer the customer directly.</p>
@@ -1375,6 +1406,8 @@ function pricingView() {
 function readPricing() {
   const out = { metals: {}, grams: {}, labor: {}, stones: {}, cuts: { ...(P.me.pricing?.cuts || {}) }, grillz: {} };
   for (const el of app.querySelectorAll('[data-price]')) {
+    // Moissanite i težine su tabele sa redovima: čita ih pricing-extra.js (readExtra) niže.
+    if (/^(moissanite|weights)\./.test(el.dataset.price)) continue;
     // Live polje: čuva se zlatarev broj (za Custom), ne današnja cijena.
     if (el.disabled && el.dataset.mkt) { if (el.dataset.custom === '') continue; }
     else if (el.value === '') continue;
@@ -1384,6 +1417,14 @@ function readPricing() {
     o[parts[parts.length - 1]] = Number(el.disabled && el.dataset.mkt ? el.dataset.custom : el.value);
   }
   out.live = Object.fromEntries(MARKET_METALS.map((m) => [m.key, isLive(P.me.pricing, m.key)]));
+  // Tekst, prekidači i lista (uslovi ponude, pravila sata, složena ugradnja); bez polja u stranici ostaje sačuvano.
+  const setPath = (path, v) => { const ks = path.split('.'); let o = out; for (const k of ks.slice(0, -1)) o = o[k] ||= {}; o[ks[ks.length - 1]] = v; };
+  for (const el of app.querySelectorAll('[data-pbool]')) setPath(el.dataset.pbool, el.checked);
+  for (const el of app.querySelectorAll('[data-pstr]')) setPath(el.dataset.pstr, el.value.trim());
+  for (const el of app.querySelectorAll('[data-plist]')) setPath(el.dataset.plist, el.value.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  for (const k of ['rush', 'terms', 'watchRules']) if (!out[k] && P.me.pricing?.[k]) out[k] = P.me.pricing[k];
+  if (out.diamondRules && !Array.isArray(out.diamondRules.complexSettings) && P.me.pricing?.diamondRules?.complexSettings) out.diamondRules.complexSettings = P.me.pricing.diamondRules.complexSettings;
+  Object.assign(out, readExtra(app, P.me.pricing));
   const oa = app.querySelector('[data-offer-auto]');
   if (oa) out.offer = { ...(out.offer || {}), autoreveal: oa.checked ? 1 : 0 };
   else if (P.me.pricing?.offer) out.offer = { ...P.me.pricing.offer, ...(out.offer || {}) };
@@ -2334,6 +2375,11 @@ app.addEventListener('click', async (e) => {
       if (typeof v === 'number') el.value = v;
     }
     const dOn = app.querySelector('[data-dia-on]'); if (dOn) dOn.checked = true;
+    for (const sel of ['[data-miss-on]', '[data-w-on]']) { const c = app.querySelector(sel); if (c) c.checked = true; }
+    const at = (path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), SUGGESTED_PRICING);
+    for (const el of app.querySelectorAll('[data-pstr]')) if (el.value === '' && typeof at(el.dataset.pstr) === 'string') el.value = at(el.dataset.pstr);
+    for (const el of app.querySelectorAll('[data-plist]')) if (el.value === '' && Array.isArray(at(el.dataset.plist))) el.value = at(el.dataset.plist).join(', ');
+    for (const el of app.querySelectorAll('[data-pbool]')) if (!el.checked && at(el.dataset.pbool) === true) el.checked = true;
     renderPriceExamples();
     const note = app.querySelector('.psaved'); if (note) note.textContent = 'Suggested prices filled in, not saved yet.';
   }

@@ -2255,3 +2255,35 @@ button.pill.to-approve:hover { background: color-mix(in srgb, var(--c-metals) 26
   100% { box-shadow: 0 0 0 1px transparent, 0 0 0 0 transparent; }
 }
 @media (prefers-reduced-motion: reduce) { .lead.is-fresh { animation: none; } }
+
+/* Pricing: moissanite tabela, težine, pravila (District 1.12.2026) */
+.dt-m td:nth-child(5) { border-right: 0; }
+.dt-m .dt-txt { padding: 0 12px; text-align: right; color: var(--ink-soft); white-space: nowrap; }
+.dt-m .dt-inst { color: var(--ink); font-weight: 700; }
+.dt-m tbody th { white-space: nowrap; }
+.dt-m.dt-f td:nth-child(5), .dt-m.dt-f td:nth-child(2) { border-right: 0; }
+.dt-p .dt-groups th[colspan] { text-align: center; }
+.dt-p td { min-width: 64px; }
+.pfold { padding: 0; }
+.pcard2.pfold, .pw-card .pfold { border: 1px solid var(--line); border-radius: 14px; margin-top: 12px; overflow: hidden; background: var(--surface); }
+.pw-card .pfold { background: transparent; }
+.pfold > summary { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 13px 16px; cursor: pointer; list-style: none; font-size: 14px; font-weight: 700; color: var(--ink); }
+.pfold > summary::-webkit-details-marker { display: none; }
+.pfold > summary::after { content: ''; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--ink-faint); border-bottom: 2px solid var(--ink-faint); transform: rotate(45deg) translateY(-2px); transition: transform .2s; align-self: center; }
+.pfold[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
+.pfold > summary small { font-size: 12px; font-weight: 400; color: var(--ink-faint); }
+.pfold > summary:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.pfold > .hint { margin: 0 16px 10px; }
+.pfold > .dt-wrap { margin: 0 12px 14px; max-height: 420px; }
+.prule { margin-top: 12px; }
+.prule:first-of-type { margin-top: 0; }
+.prule .hint { margin: 6px 0 0 54px; max-width: 640px; }
+.pin-text { width: min(320px, 55%); }
+.pin-wide { width: 120px; text-align: left; }
+.pw-card .dt-wrap { max-width: 100%; }
+.calc-terms { margin: 10px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--ink-faint); }
+.calc-blocked { color: var(--warn); }
+.qchip:disabled { opacity: .45; cursor: not-allowed; text-decoration: line-through; }
+.qchip:disabled:hover { border-color: var(--line-strong); color: var(--ink-soft); }
+.qchip:disabled:active { transform: none; }
+@media (max-width: 760px) { .pin-text { width: 100%; } .prule .hint { margin-left: 0; } .prow:has(.pin-text) { flex-direction: column; align-items: stretch; } }

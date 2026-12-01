@@ -3630,6 +3630,8 @@ async function writeQuote(env, client, lead, b, origin, { auto = false } = {}) {
   let info = '';
   try { info = quoteInfoText(JSON.parse(client.data || '{}').pricing?.quoteInfo) || ''; } catch {}
   facts.footer = !!info;
+  // Porez i dostava, depozit i financiranje (District 1.12.2026): poruka ih pomene jednom rečenicom.
+  try { facts.terms = termsSentence(JSON.parse(client.data || '{}').pricing?.terms); } catch {}
   const message = await quoteByAI(env, facts);
   const body = info ? dropSignature(message || quoteTemplate(facts), facts.store, info) : message || quoteTemplate(facts);
   const slot = QUOTE_SLOTS.includes(b.slot) ? b.slot : null;
@@ -3891,10 +3893,11 @@ function quoteMessageText(v) {
 function quoteSpecToSave(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
   const out = {};
-  for (const [k, v] of Object.entries(s).slice(0, 20)) {
+  for (const [k, v] of Object.entries(s).slice(0, 30)) {
     if (!/^[a-z]{1,20}$/i.test(k)) continue;
     if (typeof v === 'string') out[k] = v.slice(0, 200);
     else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (v === true) out[k] = true; // certified (GIA/IGI)
   }
   return out;
 }
@@ -3975,17 +3978,24 @@ function dropSignature(text, store, info) {
   }
   return lines.join('\n').trim();
 }
+// Rečenice o uslovima iz Pricing → Quote & alerts → Deposit and terms (bez iznosa u dolarima).
+function termsSentence(t) {
+  if (!t || typeof t !== 'object') return '';
+  const dep = Number(t.deposit) > 0 ? `A ${Math.round(Number(t.deposit))}% deposit starts the order${/full/i.test(t.depositNote || '') ? ', and full payment is welcome' : ''}.` : '';
+  const fin = String(t.financing || '').trim();
+  return [t.taxShipping !== false ? 'Sales tax and shipping are not included in this estimate.' : '', dep, fin ? (/[.!]$/.test(fin) ? fin : `${fin}.`) : ''].filter(Boolean).join(' ');
+}
 function quoteTemplate(f) {
   if (f.fit) {
-    return `Hi ${f.first}, thank you for designing your ${f.piece} with ${f.store}!\n\n${f.toFit}${f.budget ? ` (${f.budget})` : ''}, these are the changes we would make:\n${f.changes.map((c) => `- ${changeLine(c)}`).join('\n')}\n\nThat makes it ${quoteSpecLine(f)}, and it would run you ${f.price}${f.molding ? ' (molding included)' : ''} instead of ${f.original} for the original design.\n\nLet me know if that sounds fair and we will get started.${f.footer ? '' : `\n\n${f.store}`}`;
+    return `Hi ${f.first}, thank you for designing your ${f.piece} with ${f.store}!\n\n${f.toFit}${f.budget ? ` (${f.budget})` : ''}, these are the changes we would make:\n${f.changes.map((c) => `- ${changeLine(c)}`).join('\n')}\n\nThat makes it ${quoteSpecLine(f)}, and it would run you ${f.price}${f.molding ? ' (molding included)' : ''} instead of ${f.original} for the original design.${f.terms ? `\n\n${f.terms}` : ''}\n\nLet me know if that sounds fair and we will get started.${f.footer ? '' : `\n\n${f.store}`}`;
   }
-  return `Hi ${f.first}, thank you for designing your ${f.piece} with ${f.store}!\n\nHere is your quote: ${quoteSpecLine(f)}.\n\nTotal: ${f.price}${f.molding ? ' (molding included)' : ''}.\n\nReply here if you would like to move forward or adjust anything, and we will set up the next step.${f.footer ? '' : `\n\n${f.store}`}`;
+  return `Hi ${f.first}, thank you for designing your ${f.piece} with ${f.store}!\n\nHere is your quote: ${quoteSpecLine(f)}.\n\nTotal: ${f.price}${f.molding ? ' (molding included)' : ''}.${f.terms ? `\n\n${f.terms}` : ''}\n\nReply here if you would like to move forward or adjust anything, and we will set up the next step.${f.footer ? '' : `\n\n${f.store}`}`;
 }
 async function quoteByAI(env, f) {
   if (!env.AI?.run) return null;
   if (f.fit) return fitByAI(env, f);
   const sys = 'You write short quote messages that a jewelry store sends to a customer by text message. Plain US English, warm and premium, no emojis, no hashtags, no markdown, no em dashes. 55 to 95 words. Start with "Hi <first name>,". Thank them for their design, then describe the quoted piece in one natural sentence using only the given specs. It is a quote for a piece to be made: never say it is already made or created. State the total price exactly as given, written exactly the same way. Say molding is included only if told so. Do not invent anything: no deadlines, deposits, discounts, warranties, shipping or extra options. End with an invitation to reply to move forward or adjust anything.';
-  const user = `Store: ${f.store}\nCustomer first name: ${f.first}\nPiece: ${quoteSpecLine(f)}\nTotal price: ${f.price}\nMolding included: ${f.molding ? 'yes' : 'no'}\n${f.footer ? 'Do not sign the message: the store details are added below it automatically.' : 'After the invitation, add an empty line and the store name on its own line.'}`;
+  const user = `Store: ${f.store}\nCustomer first name: ${f.first}\nPiece: ${quoteSpecLine(f)}\nTotal price: ${f.price}\nMolding included: ${f.molding ? 'yes' : 'no'}${f.terms ? `\nAlso mention once, in one short sentence in your own words and without any dollar amounts: ${f.terms}` : ''}\n${f.footer ? 'Do not sign the message: the store details are added below it automatically.' : 'After the invitation, add an empty line and the store name on its own line.'}`;
   try {
     const run = env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 320, temperature: 0.6 });
     const r = await Promise.race([run, new Promise((ok) => setTimeout(() => ok(null), 15000))]);
@@ -4004,7 +4014,7 @@ async function quoteByAI(env, f) {
 // Poruka "Fits the budget": izmjene od-do, nova cijena naspram cijene izabranog; provjera kao kod obične poruke.
 async function fitByAI(env, f) {
   const sys = 'You write short text messages that a jewelry store sends to a customer whose design came out above their budget. Friendly, relaxed and personal, like the jeweler texting a regular customer. Plain US English, no emojis, no hashtags, no markdown, no em dashes. 60 to 110 words. Start with "Hi <first name>,". Introduce the changes with exactly the given lead-in phrase, then list EVERY given change on its own line starting with "- ", worded exactly as given. Then say what the piece would run them, the new total exactly as given, and compare it with the original design price exactly as given. It is a quote for a piece to be made. Do not invent anything: no other changes, deadlines, deposits, discounts, warranties or shipping. End by asking if it sounds fair and inviting them to reply. Follow this format, with your own warm wording:\n\nHi <first name>,\n\nThank you for designing your <piece> with us! <lead-in>, these are the changes we would make:\n- <change 1>\n- <change 2>\n\nWith those changes it would run you <new total>, compared to <original design price> for the original design.\n\nLet me know if that sounds fair and we can get started.';
-  const user = `Store: ${f.store}\nCustomer first name: ${f.first}\nCustomer budget: ${f.budget || 'not given'}\nLead-in phrase: ${f.toFit}\nChanges:\n${f.changes.map((c) => `- ${changeLine(c)}`).join('\n')}\nPiece after the changes: ${quoteSpecLine(f)}\nNew total: ${f.price}\nOriginal design price: ${f.original}\nMolding included: ${f.molding ? 'yes' : 'no'}\n${f.footer ? 'Do not sign the message: the store details are added below it automatically.' : 'After the question, add an empty line and the store name on its own line.'}`;
+  const user = `Store: ${f.store}\nCustomer first name: ${f.first}\nCustomer budget: ${f.budget || 'not given'}\nLead-in phrase: ${f.toFit}\nChanges:\n${f.changes.map((c) => `- ${changeLine(c)}`).join('\n')}\nPiece after the changes: ${quoteSpecLine(f)}\nNew total: ${f.price}\nOriginal design price: ${f.original}\nMolding included: ${f.molding ? 'yes' : 'no'}${f.terms ? `\nAlso mention once, in one short sentence in your own words and without any dollar amounts: ${f.terms}` : ''}\n${f.footer ? 'Do not sign the message: the store details are added below it automatically.' : 'After the question, add an empty line and the store name on its own line.'}`;
   try {
     const run = env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 360, temperature: 0.5 });
     const r = await Promise.race([run, new Promise((ok) => setTimeout(() => ok(null), 15000))]);
@@ -4074,10 +4084,10 @@ function cleanPricing(p) {
   const map = (o, depth = 1) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 80).map(([k, v]) => [String(k).toLowerCase().slice(0, 60), depth > 1 ? map(v, depth - 1) : n(v)]).filter(([, v]) => v !== undefined && (typeof v !== 'object' || Object.keys(v).length)));
   // Grillz cjenovnik (18.11.2026): brojevi ili ugniježđene tabele do 3 nivoa (grillz.sets.6.10k).
   const tree = (o, depth) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 80).map(([k, v]) => [String(k).toLowerCase().slice(0, 60), v && typeof v === 'object' ? (depth > 1 ? tree(v, depth - 1) : undefined) : n(v)]).filter(([, v]) => v !== undefined && (typeof v !== 'object' || Object.keys(v).length)));
-  return { goldSpot: n(p?.goldSpot), markup: n(p?.markup), metals: map(p?.metals), grams: map(p?.grams), labor: map(p?.labor), stones: map(p?.stones, 2), setting: n(p?.setting), cuts: map(p?.cuts),
+  return { goldSpot: n(p?.goldSpot), markup: n(p?.markup), markupGold: n(p?.markupGold), metals: map(p?.metals), grams: map(p?.grams), labor: map(p?.labor), stones: map(p?.stones, 2), setting: n(p?.setting), cuts: map(p?.cuts),
     // Rok ponude na stranici kupca u satima (prazno = 48, 0 = bez odbrojavanja).
     offerHours: n(p?.offerHours) != null ? Math.min(720, n(p?.offerHours)) : undefined,
-    live: Object.fromEntries(MARKET_METALS.map((m) => [m.key, p?.live?.[m.key] !== false])), grillz: tree(p?.grillz, 3), quoteInfo: quoteInfoText(p?.quoteInfo), depositUrl: httpsUrl(p?.depositUrl), bookingUrl: httpsUrl(p?.bookingUrl),
+    live: Object.fromEntries(MARKET_METALS.map((m) => [m.key, p?.live?.[m.key] !== false])), grillz: cleanGrillz(p?.grillz, tree), quoteInfo: quoteInfoText(p?.quoteInfo), depositUrl: httpsUrl(p?.depositUrl), bookingUrl: httpsUrl(p?.bookingUrl),
     // Obavještenja i prva poruka (21.11.2026): kome ide mejl o leadu, na koju adresu kupac odgovara, da li prva poruka ide sama.
     alertEmails: emailList(p?.alertEmails), replyTo: validEmail(p?.replyTo) || undefined, autoSend: p?.autoSend === true,
     // Težine lanaca iz kataloga (25.11.2026): uključeno + koji red kataloga ide uz koji stil forme ('' = grami po komadu).
@@ -4085,12 +4095,87 @@ function cleanPricing(p) {
     // Tok ponude na stranici kupca (27.11.2026): otkrivanje opcije u budžetu, osvježena ponuda, prag metala, popust.
     offer: map(p?.offer),
     diamonds: cleanDiamonds(p?.diamonds),
-    diamondRules: Object.fromEntries(Object.entries(p?.diamondRules && typeof p.diamondRules === 'object' ? p.diamondRules : {}).filter(([k]) => /^[a-zA-Z][a-zA-Z0-9]{0,29}$/.test(k)).slice(0, 30).map(([k, v]) => [k, n(v)]).filter(([, v]) => v !== undefined)), settingExtra: map(p?.settingExtra), watch: map(p?.watch, 2),
+    diamondRules: { ...Object.fromEntries(Object.entries(p?.diamondRules && typeof p.diamondRules === 'object' ? p.diamondRules : {}).filter(([k]) => /^[a-zA-Z][a-zA-Z0-9]{0,29}$/.test(k)).slice(0, 30).map(([k, v]) => [k, n(v)]).filter(([, v]) => v !== undefined)),
+      // Složena ugradnja (invisible, tension...): lista riječi koje se traže u izboru ugradnje i stilu.
+      ...(Array.isArray(p?.diamondRules?.complexSettings) ? { complexSettings: p.diamondRules.complexSettings.map((x) => cleanText(x, 30).toLowerCase()).filter(Boolean).slice(0, 12) } : {}) },
+    settingExtra: map(p?.settingExtra), watch: map(p?.watch, 2),
+    // District 1.12.2026: moissanite tabela, težine komada, hitne narudžbe, uslovi ponude i pravila sata.
+    moissanite: cleanMoissanite(p?.moissanite), weights: cleanWeights(p?.weights),
+    rush: cleanFlat(p?.rush, ['week1', 'week2']),
+    terms: cleanTerms(p?.terms),
+    watchRules: cleanFlags(p?.watchRules, ['includesWatch', 'caseSizeFixed', 'noMoissaniteOnGold']),
     chainWeights: p?.chainWeights && typeof p.chainWeights === 'object' ? {
       on: p.chainWeights.on === true,
       map: Object.fromEntries(Object.entries(p.chainWeights.map && typeof p.chainWeights.map === 'object' ? p.chainWeights.map : {}).slice(0, 60)
         .filter(([k, v]) => /^[a-z0-9 _-]{1,40}$/.test(k) && (v === '' || chainLine(v))).map(([k, v]) => [k, v])),
     } : undefined };
+}
+
+// ---------- District 1.12.2026: nova polja cijena ----------
+const cleanText = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const cleanNum = (v, dec = 2) => { const x = Number(v); return Number.isFinite(x) && x >= 0 && x < 1e7 ? Math.round(x * 10 ** dec) / 10 ** dec : undefined; };
+// Ravan objekat sa dozvoljenim ključevima (camelCase ostaje) i brojevima >= 0; prazno = nema ključa.
+function cleanFlat(o, keys, dec = 2) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
+  const out = Object.fromEntries(keys.map((k) => [k, cleanNum(o[k], dec)]).filter(([, v]) => v !== undefined));
+  return Object.keys(out).length ? out : undefined;
+}
+function cleanFlags(o, keys) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
+  const out = Object.fromEntries(keys.filter((k) => typeof o[k] === 'boolean').map((k) => [k, o[k]]));
+  return Object.keys(out).length ? out : undefined;
+}
+function cleanTerms(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return undefined;
+  const out = {};
+  const dep = cleanNum(t.deposit);
+  if (dep !== undefined) out.deposit = Math.min(100, dep);
+  if (typeof t.depositNote === 'string') out.depositNote = cleanText(t.depositNote, 200);
+  if (typeof t.taxShipping === 'boolean') out.taxShipping = t.taxShipping;
+  if (typeof t.financing === 'string') out.financing = cleanText(t.financing, 200);
+  return Object.keys(out).length ? out : undefined;
+}
+// Grillz tabela (tree, ključevi malim slovima) + moissaniteSetting koji zadržava camelCase ključ.
+function cleanGrillz(g, tree) {
+  const out = tree(g, 3);
+  delete out.moissanitesetting;
+  const ms = cleanFlat(g?.moissaniteSetting, ['invisible', 'jumbo', 'mosaic']);
+  if (ms) out.moissaniteSetting = ms;
+  return out;
+}
+// Moissanite tabela: red po veličini (m08 = 0.8 mm ... m100 = 10 mm), oblici (fancy) sa redovima, rad i minimumi po vrsti ugradnje.
+function cleanMoissanite(m) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return undefined;
+  const KINDS = ['pave', 'accent', 'center'];
+  const chart = Object.fromEntries(Object.entries(m.chart && typeof m.chart === 'object' ? m.chart : {}).filter(([k]) => /^m\d{2,3}$/.test(k)).slice(0, 60).map(([k, v]) => {
+    const r = Object.fromEntries(['ct', 'stone', 'labor'].map((c) => [c, cleanNum(v?.[c], c === 'ct' ? 4 : 2)]).filter(([, x]) => x !== undefined));
+    if (KINDS.includes(v?.kind)) r.kind = v.kind;
+    return [k, r];
+  }).filter(([, v]) => Object.keys(v).length));
+  const fancy = Object.fromEntries(Object.entries(m.fancy && typeof m.fancy === 'object' ? m.fancy : {}).filter(([k]) => /^[a-z]{3,20}$/.test(k)).slice(0, 20).map(([k, rows]) => [k, (Array.isArray(rows) ? rows : []).slice(0, 20).map((r) => ({
+    size: cleanText(r?.size, 20), mm: cleanNum(r?.mm, 1), ct: cleanNum(r?.ct, 3), stone: cleanNum(r?.stone), labor: cleanNum(r?.labor),
+  })).filter((r) => r.size && r.stone !== undefined && r.ct !== undefined).map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)))]).filter(([, v]) => v.length));
+  const KEYS = ['pave', 'accent', 'center', 'bezelCenter', 'bezelAccent', 'channel', 'tennis'];
+  return { on: m.on !== false, chart, fancy, labor: cleanFlat(m.labor, KEYS) || {}, min: cleanFlat(m.min, KEYS) || {} };
+}
+// Težine: tabele po komadu (redovi kao u xlsx) i množioci metala.
+function cleanWeights(w) {
+  if (!w || typeof w !== 'object' || Array.isArray(w)) return undefined;
+  const list = (a, max) => (Array.isArray(a) ? a.slice(0, max) : []);
+  const K3 = ['10k', '14k', '18k'];
+  const mult = (o, keys) => cleanFlat(o, keys, 3) || {};
+  return {
+    on: w.on !== false,
+    earrings: list(w.earrings, 120).map((r) => ({ style: cleanText(r?.style, 60), size: cleanText(r?.size, 60), mm: cleanNum(r?.mm, 1), hollow: cleanNum(r?.hollow), solid: cleanNum(r?.solid) }))
+      .filter((r) => r.style && r.mm !== undefined && r.hollow !== undefined && r.solid !== undefined),
+    ring: list(w.ring, 40).map((r) => ({ style: cleanText(r?.style, 60), base7: cleanNum(r?.base7), perSize: cleanNum(r?.perSize, 3) })).filter((r) => r.style && r.base7 !== undefined)
+      .map((r) => (r.perSize === undefined ? { style: r.style, base7: r.base7 } : r)),
+    pendant: list(w.pendant, 40).map((r) => ({ in: cleanNum(r?.in, 2), hollow: cleanFlat(r?.hollow, K3, 1) || {}, solid: cleanFlat(r?.solid, K3, 1) || {} })).filter((r) => r.in > 0),
+    mult: mult(w.mult, ['10k', '14k', '18k', '22k', 'platinum', 'silver', 'palladium']),
+    ringMult: mult(w.ringMult, ['white', 'rose', '10k', '18k', 'platinum', 'silver', 'palladium']),
+    pendantLabor: cleanFlat(w.pendantLabor, ['hollow', 'solid']) || {},
+    pendantDefault: w.pendantDefault === 'solid' ? 'solid' : 'hollow',
+  };
 }
 
 function cleanDiamonds(d) {

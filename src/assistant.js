@@ -9,7 +9,7 @@
 // Model: Workers AI preko binding-a AI (bez novih ključeva, podaci ostaju u Cloudflareu). CHAT_MODEL na Workeru ga mijenja.
 // Istorija razgovora je u D1 (tabela chats): klijent šalje samo novu poruku.
 import { areaOf } from '../public/area-codes.js';
-import { estimate, diamondRows, rowByMm, rowByCt, metalPerGram, isGold, DISTRICT_DIAMOND_RULES } from '../public/pricing.js';
+import { estimate, diamondRows, moissRows, rowByMm, rowByCt, metalPerGram, isGold, termsLines, DISTRICT_DIAMOND_RULES } from '../public/pricing.js';
 
 export const CHAT_MODEL_DEFAULT = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const HISTORY_TURNS = 10; // poruka (kupac + asistent) koje model vidi
@@ -418,7 +418,7 @@ export function pricingText(pr, specs = []) {
   const karats = uniq(specs.flatMap((s) => (s.karat || []).map((o) => o.label)));
   const stones = uniq(specs.flatMap((s) => (s.stones || []).filter((o) => o.value !== 'none').map((o) => o.label)));
   const pieces = uniq(specs.flatMap((s) => (s.type || []).map((o) => o.value)));
-  L.push(`Markup: ${pr.markup || 0}% on metal and labor only (the diamond chart, the watch price list and the grillz price list are final retail prices).`);
+  L.push(`Markup: ${pr.markup || 0}% on metal and labor only${Number(pr.markupGold) > 0 ? `; anything gold (yellow, white, rose, two-tone, not dental gold) uses ${pr.markupGold}% on metal and labor instead` : ''} (the diamond chart, the moissanite chart, the watch price list, the grillz price list and rush fees are final retail prices, no markup).`);
   const mp = [];
   for (const mt of metals) {
     if (isGold(mt)) for (const k of karats.length ? karats : ['14K']) { const v = metalPerGram(pr, mt, k); if (v) mp.push(`${mt} ${k} ${m$(v)}/g`); }
@@ -434,16 +434,40 @@ export function pricingText(pr, specs = []) {
     const r = { ...DISTRICT_DIAMOND_RULES, ...(pr.diamondRules || {}) };
     L.push('Your diamond chart (on: natural and lab diamonds, small stones AND center stones, use it). Retail price for ONE stone, round brilliant G-H VS2-SI1, and setting labor per stone. A size like "3 mm" is the 3.0 mm row; a carat weight uses the row with the nearest carat:');
     for (const x of rows) L.push(`${x.mm.toFixed(1)} mm (${x.ct} ct): natural ${m$(x.natural)} each, lab ${m$(x.lab)} each; labor pave ${m$(x.pave)}, prong ${m$(x.prong)}, bezel ${m$(x.bezel)} per stone`);
-    L.push(`Chart rules: D-F color or VVS/IF/Flawless +${r.vvs}% on the stone price; I-J color or SI2/I1 -${r.si2}%; fancy shapes (oval, emerald, princess, pear, cushion) -${r.fancy}% vs round; complex work (invisible, tension, halo, eternity) +${r.complex}% on labor; platinum +${r.platinum}% on setting labor; customer-supplied stones ${m$(r.customerStone)} per stone risk fee. Minimum setting labor per piece: pave ${m$(r.paveMin)} (stones up to 4 mm), ${m$(r.paveMinLarge)} (over 4 mm), prong ${m$(r.prongMin)}, bezel ${m$(r.bezelMin)}. Labor does not include metal, casting or stones.`);
+    L.push(`Chart rules: D-F color or VVS/IF/Flawless +${r.vvs}% on the stone price; I-J color or SI2/I1 -${r.si2}%; fancy shapes (oval, emerald, princess, pear, cushion): ${Number(r.fancy) > 0 ? `-${r.fancy}% vs round` : 'NO discount, priced like round'}; GIA or IGI certified stones: +${r.certified ?? 40}% on the stone price compared to the regular chart; complex work (${(r.complexSettings || ['invisible', 'tension']).join(', ')} setting) +${r.complex}% on setting labor; platinum +${r.platinum}% on setting labor; customer-supplied stones ${m$(r.customerStone)} per stone risk fee. Minimum setting labor per piece: pave ${m$(r.paveMin)} (stones up to 4 mm), ${m$(r.paveMinLarge)} (over 4 mm), prong ${m$(r.prongMin)}, bezel ${m$(r.bezelMin)}. Labor does not include metal, casting or stones.`);
   } else L.push('Diamond chart: off (natural and lab diamonds are priced per carat).');
   const ex = Object.entries(pr.settingExtra || {}).map(([k, v]) => `${k} ${m$(v)}`);
   if (ex.length) L.push(`Other setting work: ${ex.join('; ')}.`);
   const w = pr.watch?.moissanite;
   if (w) L.push(`Your watch price list, moissanite, stainless steel watches, final price with stones, setting and labor (no markup): fully iced ${m$(w.full)}, half iced ${m$(w.half)}; by part: face (dial) ${m$(w.face)}, bezel ${m$(w.bezel)}, bracelet ${m$(w.bracelet)}, all 3 parts ${m$(w.all)} (two parts = the two prices added). Natural or lab diamond watches: stones from the diamond chart (price per stone × the stones that cover the watch) plus setting and labor from this price list.`);
+  // District 1.12.2026: moissanite tabela, težine, hitne narudžbe, uslovi ponude, pravila sata.
+  const mr = moissRows(pr);
+  if (mr) {
+    L.push('Your moissanite chart (retail, per ONE round stone, with setting labor per stone; no markup): ' + mr.map((x) => `${x.mm.toFixed(1)} mm (${x.ct} ct) stone ${m$(x.stone)} + labor ${m$(x.labor ?? pr.moissanite.labor?.[x.kind])} (${x.kind === 'pave' ? 'pave' : x.kind === 'accent' ? 'prong accent' : 'prong center'})`).join('; ') + '.');
+    const fz = Object.entries(pr.moissanite.fancy || {}).map(([k, rows]) => `${k}: ${rows.map((x) => `${x.size} ${x.ct} ct ${m$(x.stone)}`).join(', ')}`);
+    if (fz.length) L.push(`Moissanite fancy shapes (stone price each; same setting labor): ${fz.join('; ')}.`);
+    const lb = pr.moissanite.labor || {};
+    const mn = pr.moissanite.min || {};
+    L.push(`Moissanite setting labor per stone / minimum per piece: ${Object.keys(lb).map((k) => `${k} ${m$(lb[k])} / ${m$(mn[k])}`).join('; ')}. A center stone uses prong center (bezel center when the setting is bezel).`);
+  }
+  const wt = pr.weights;
+  if (wt?.on) {
+    L.push(`Metal weights (the estimate uses these instead of grams per piece; 14K yellow gold base, metal multipliers vs 14K: ${Object.entries(wt.mult || {}).map(([k, v]) => `${k} x${v}`).join(', ')}; rings: ${Object.entries(wt.ringMult || {}).map(([k, v]) => `${k} x${v}`).join(', ')}).`);
+    if (wt.ring?.length) L.push(`Ring shank grams at size 7 (+${wt.ring[0]?.perSize ?? 0.28} g per size up, minus per size down): ${wt.ring.map((x) => `${x.style} ${x.base7} g`).join('; ')}.`);
+    if (wt.pendant?.length) L.push(`Pendant grams (hollow / solid, 10K 14K 18K, bail NOT included, add 3-8 g): ${wt.pendant.map((x) => `${x.in}" ${['10k', '14k', '18k'].map((c) => x.hollow?.[c]).join('/')} | ${['10k', '14k', '18k'].map((c) => x.solid?.[c]).join('/')}`).join('; ')}. Pendant labor: hollow ${m$(wt.pendantLabor?.hollow)}, solid ${m$(wt.pendantLabor?.solid)}.`);
+    const byStyle = {};
+    for (const x of wt.earrings || []) (byStyle[x.style] ||= []).push(`${x.mm} mm ${x.hollow}/${x.solid}`);
+    if (Object.keys(byStyle).length) L.push(`Earring pair grams (hollow / solid, 14K): ${Object.entries(byStyle).map(([k, v]) => `${k}: ${v.join(', ')}`).join('; ')}.`);
+  }
+  if (pr.rush && (pr.rush.week1 || pr.rush.week2)) L.push(`Rush orders (fixed fee added to the estimate, no markup): ${pr.rush.week1 ? `1 week ${m$(pr.rush.week1)}` : ''}${pr.rush.week1 && pr.rush.week2 ? '; ' : ''}${pr.rush.week2 ? `2 weeks ${m$(pr.rush.week2)}` : ''}.`);
+  const tl = termsLines(pr);
+  if (pr.terms) L.push(`Terms: ${pr.terms.taxShipping !== false ? 'sales tax and shipping are NOT in the estimate, but always tell the customer so they are aware' : 'tax and shipping not mentioned'}; ${Number(pr.terms.deposit) > 0 ? `minimum deposit ${pr.terms.deposit}% for any order, but push for full payment${pr.terms.depositNote ? ` (${pr.terms.depositNote})` : ''}` : 'no deposit rule'}; ${pr.terms.financing || 'no financing note'}. Short version under every price: "${tl.join(' · ')}". Refreshed quotes get ${Number(pr.offer?.discount) > 0 ? `${pr.offer.discount}% off` : 'NO discount'}.`);
+  const wr = pr.watchRules || {};
+  if (wr.includesWatch || wr.caseSizeFixed || wr.noMoissaniteOnGold) L.push(`Watch rules: ${[wr.includesWatch && 'the watch price includes the watch itself', wr.caseSizeFixed && 'case size does NOT change the price (36 mm and 44 mm cost the same)', wr.noMoissaniteOnGold && 'moissanite is NOT offered on gold or two-tone watches (lab or natural diamonds instead; it is never offered as an alternative on those)'].filter(Boolean).join('; ')}.`);
   const g = pr.grillz;
   if (g && Object.keys(g).length) {
     const tbl = (name, o) => o && Object.keys(o).length ? `${name}: ${Object.entries(o).map(([k, v]) => (typeof v === 'object' ? `${k} (${Object.entries(v).map(([c, x]) => `${c} ${m$(x)}`).join(', ')})` : `${k} ${m$(v)}`)).join('; ')}` : '';
-    L.push(['Your grillz price list (final prices, no markup)', tbl('sets top and bottom', g.sets), tbl('bottom or top only', g.row), tbl('diamond iced teeth per tooth', g.iced), tbl('moissanite pave sets', g.moissanite), tbl('dental gold', g.dental), tbl('molding fee', g.molding), tbl('additions per tooth', g.additions), tbl('dental gold designs per tooth', g.designs)].filter(Boolean).join('. ') + '.');
+    L.push(['Your grillz price list (final prices, no markup)', tbl('sets top and bottom', g.sets), tbl('bottom or top only', g.row), tbl('diamond iced teeth per tooth', g.iced), tbl('moissanite pave sets', g.moissanite), tbl('moissanite per iced tooth by setting (silver; gold adds the gold vs silver difference)', g.moissaniteSetting), tbl('dental gold', g.dental), tbl('molding fee', g.molding), tbl('additions per tooth', g.additions), tbl('dental gold designs per tooth', g.designs)].filter(Boolean).join('. ') + '.');
   }
   // Primjeri: isti kalkulator kao procjena uz lead, podrazumijevane veličine (prsten 8, privjesak 2", lanac 20" × 8 mm, narukvica 7.5" × 8 mm, sat 40 mm).
   const exLines = [];
