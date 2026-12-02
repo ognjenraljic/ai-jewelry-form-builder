@@ -124,7 +124,15 @@ const chans = (s) => [
 const badges = (s) => `<span class="wf-chs">${chans(s).map(([k, ic, t]) => `<i class="wf-ch is-${k}">${ic}${C.esc(t)}</i>`).join('')}</span>`;
 // Isti tekst sa poljima GoHighLevel kontakta, spreman za lijepljenje u workflow.
 const GHL_FIELD = { first_name: '{{contact.first_name}}', piece: '{{contact.jl_piece}}', page_url: '{{contact.jl_page_url}}', price: '{{contact.jl_price}}', offer_expires: '{{contact.jl_offer_expires}}', appt_type: '{{contact.jl_appt_type}}', appt_time: '{{contact.jl_appt_time}}', appt_location: '{{contact.jl_appt_location}}', meet_link: '{{contact.jl_meet_link}}', reschedule_url: '{{contact.jl_reschedule_url}}', order_no: '{{contact.jl_order_no}}', tracking_url: '{{contact.jl_tracking_url}}' };
-const forGhl = (t, d) => String(t || '').replace(/\{([a-z_]+)\}/g, (m, k) => GHL_FIELD[k] || (k === 'store' ? d.meta.store : k === 'sender' ? d.automation.sender || d.meta.store : k === 'review_link' ? d.automation.reviewLink || '[your Google review link]' : m));
+// Tekst za GHL workflow: polja kontakta, ime radnje i potpis. Kad je ime pošiljaoca isto kao radnja, ista pravila kao render():
+// "this is District Jewelers from District Jewelers" -> "this is District Jewelers", potpis "X, X" -> "X" (2.12.2026).
+const forGhl = (t, d) => {
+  const store = String(d.meta.store || '').trim();
+  const sender = String(d.automation.sender || d.meta.store || '').trim();
+  let s = String(t || '').replace(/\{([a-z_]+)\}/g, (m, k) => GHL_FIELD[k] || (k === 'store' ? store : k === 'sender' ? sender : k === 'review_link' ? d.automation.reviewLink || '[your Google review link]' : m));
+  if (store && sender === store) s = s.split(`${store}, ${store}`).join(store).replace(/\b(it's|It's|this is|This is) (.{1,80}?) from \2(?=$|[\s.,!?])/, '$1 $2');
+  return s;
+};
 // Ugašen korak (npr. Automations off) i dalje pokazuje stanje GHL workflowa, da se postavka provjeri prije paljenja.
 // "Waiting" na Quo koraku znači spreman, a još nijedan kupac nije stigao do njega (29.11.2026).
 const stLabel = (s) => (s.state === 'off' && s.channel !== 'quo' && s.workflow ? `Off · ${s.workflow === 'published' ? 'published in GHL' : 'draft in GHL'}`
