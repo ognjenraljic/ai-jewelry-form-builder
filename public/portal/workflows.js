@@ -436,6 +436,26 @@ function placeBeside(r) {
 }
 function tipHide() { tipEl?.classList.remove('on'); C?.app?.querySelectorAll('.wf-node.is-hover').forEach((x) => x.classList.remove('is-hover')); }
 
+// Uputstvo za podešavanje koraka u GoHighLevelu (2.12.2026): ikonica "i" u panelu, otvara se na hover / dodir / fokus.
+const SETUP_GUIDE = {
+  order_confirmed: `<b>How to set up Order confirmed</b>
+    <p class="wf-gh">In this portal first</p>
+    <ol><li>Forms → GoHighLevel → <b>Create JL fields</b> (adds JL Tracking URL).</li><li>Workflows → Details used in your messages → <b>Order tracking page</b>: your tracking page address.</li></ol>
+    <p class="wf-gh">In GoHighLevel: Automation → Workflows → Create Workflow → Start from scratch</p>
+    <ol><li>Name it exactly <code>jl order confirmed</code>.</li>
+      <li>Trigger: Contact Tag → Tag Added → <code>jl order confirmed</code>.</li>
+      <li>Settings: Allow re-entry <b>ON</b>, Stop on response <b>OFF</b>.</li>
+      <li><b>Send Email</b> to everyone: copy the subject and the text from this panel.</li>
+      <li><b>If/Else</b>: has <code>jl texts via quo</code> and <code>sms consent</code> → nothing (Quo already texted); has <code>sms consent</code> → <b>Send SMS</b> (copy the text above); everyone else → nothing.</li>
+      <li><b>Remove Contact Tag</b>: <code>jl order confirmed</code>.</li>
+      <li><b>Webhook</b>, POST, URL from the GoHighLevel card → Ack webhook → Copy. Custom Data: <code>event</code> = <code>jl_ack</code>, <code>tag</code> = <code>jl order confirmed</code>.</li>
+      <li><b>Publish</b>.</li></ol>
+    <p class="wf-gh">Then</p>
+    <ol><li>Within 10 minutes this step shows Published. Turn it on with the switch below.</li><li>Test: mark a test lead Won. The contact gets the tag, the email and (with consent) the text, and the step turns Live.</li></ol>
+    <p class="wf-gnote">Turning it on also sends the confirmation once to orders created in the last 3 days.</p>`,
+};
+const setupInfo = (ev) => (SETUP_GUIDE[ev] ? `<span class="wf-info" tabindex="0" role="button" aria-label="How to set up this step">i<span class="wf-guide" role="tooltip">${SETUP_GUIDE[ev]}</span></span>` : '');
+
 // ---------- Panel koraka ----------
 function panel(d) {
   const s = findStep(d, W.sel);
@@ -451,7 +471,7 @@ function panel(d) {
   <aside class="wf-panel" role="dialog" aria-label="${C.esc(s.name)}" aria-modal="true">
     <header><div><small>${C.esc(chanLabel(s))}</small><h3>${C.esc(s.name)}</h3></div><button type="button" class="wf-x" data-wf="close" aria-label="Close">${ICON.close}</button></header>
     <div class="wf-pbody">
-      <div class="wf-pstate is-${s.state}"><b>${C.esc(stLabel(s))}</b><span>${C.esc(stateText || '')}</span></div>
+      <div class="wf-pstate is-${s.state}"><b>${C.esc(stLabel(s))}${setupInfo(s.ev)}</b><span>${C.esc(stateText || '')}</span></div>
       <dl class="wf-dl"><dt>When it is sent</dt><dd>${C.esc(s.desc)}<small class="wf-win">${C.esc(s.window)}</small></dd><dt>Channels</dt><dd>${badges(s)}</dd><dt>Consent</dt><dd>${C.esc(consent)}</dd></dl>
       <label class="wf-step-on"><span><b>This step is on</b><small>Turn it off to stop this message for everyone.</small></span>${sw(!s.disabled, `data-wf="step" data-ev="${C.esc(s.ev)}"`, `Turn ${s.name} on or off`)}</label>
       ${s.ev === 'quote_ready' ? `<div class="wf-qmode"><b>How it is sent</b><div class="wf-seg" role="group" aria-label="How the quote is sent">${[['approve', 'Send after I approve'], ['auto', 'Send automatically']].map(([k, t]) => `<button type="button" class="wf-chip ${s.quoteMode === k ? 'on' : ''}" data-wf="qmode" data-v="${k}" aria-pressed="${s.quoteMode === k}" ${dis()}>${t}</button>`).join('')}</div>
