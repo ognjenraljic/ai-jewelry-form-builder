@@ -4,7 +4,7 @@
 //   BASE=http://127.0.0.1:8812 GHL=http://127.0.0.1:8899 node scripts/ghl-auto-check.mjs
 // Sat se pomjera preko /api/admin/ghl/auto-sweep?at= (samo DEV_MODE), pa se dani ponude i termina prođu za minut.
 import { readFileSync } from 'node:fs';
-import { offerEvents, apptEvents, reviewEvents, dueNow, inHoldout, localHour, autoSettings, EVENTS } from '../src/automations.js';
+import { offerEvents, apptEvents, reviewEvents, dueNow, inHoldout, localHour, autoSettings, EVENTS, trackingUrl, renderTemplate, DEFAULT_TEMPLATES, STEP_CONTENT, exampleVars, TRACK_FALLBACK } from '../src/automations.js';
 import { offerTimeline } from '../src/offer.js';
 import { SUGGESTED_PRICING } from '../public/pricing.js';
 
@@ -56,6 +56,11 @@ ok(apptEvents({ id: 'a1', kind: 'visit', start: S, end: S + 1, created: T0, upda
 // Preuzimanje i recenzija.
 const st = autoSettings({});
 ok(reviewEvents({ leadId: 'L', readyAt: T0, pickedAt: null }, st).map((e) => e.ev).join(',') === 'order_ready', 'gotovo, nije preuzeto: samo "ready"');
+// Potvrda narudžbe (2.12.2026): čim lead dobije broj; kad je komad već gotov ili preuzet, ide samo "ready" / "picked up".
+const oc = reviewEvents({ leadId: 'L', placedAt: T0 }, st);
+ok(oc.length === 1 && oc[0].ev === 'order_confirmed' && oc[0].at === T0 && oc[0].until === T0 + 3 * DAY && oc[0].key === 'order_confirmed:L', 'nova narudžba: "order confirmed" odmah, rok 3 dana');
+ok(reviewEvents({ leadId: 'L', placedAt: T0, readyAt: T0 + HR }, st).map((e) => e.ev).join(',') === 'order_ready', 'već gotovo: bez potvrde, samo "ready"');
+ok(!reviewEvents({ leadId: 'L', placedAt: T0, pickedAt: T0 + HR }, st).some((e) => e.ev === 'order_confirmed'), 'preuzeto: bez potvrde');
 const rv = reviewEvents({ leadId: 'L', readyAt: T0, pickedAt: T0 + DAY }, st);
 ok(rv.map((e) => e.ev).join(',') === 'picked_up,review_request' && rv[1].at === T0 + 2 * DAY, 'preuzeto: zahvala odmah, recenzija dan kasnije');
 ok(reviewEvents({ leadId: 'L', pickedAt: T0, grillz: true }, st)[1].at === T0 + 3 * DAY, 'grillz: recenzija 3 dana poslije');
@@ -65,6 +70,13 @@ ok(reviewEvents({ leadId: 'L', pickedAt: T0, remake: true }, st).map((e) => e.ev
 const share = Array.from({ length: 2000 }, (_, i) => inHoldout(`lead${i}x`, 10)).filter(Boolean).length;
 ok(share > 150 && share < 250 && inHoldout('abc', 10) === inHoldout('abc', 10), `kontrolna grupa ~10% i stalna (${share}/2000)`);
 ok(new Set(Object.values(EVENTS).map((e) => e[0])).size === Object.keys(EVENTS).length, 'svaki događaj ima svoj tag');
+ok(trackingUrl('https://x.com/order-tracking/', 'DJ-7K4Q9') === 'https://x.com/order-tracking/?order=DJ-7K4Q9' && trackingUrl('https://x.com/t?a=1', 'DJ-7K4Q9') === 'https://x.com/t?a=1&order=DJ-7K4Q9', 'link za praćenje nosi broj narudžbe');
+ok(trackingUrl('', 'DJ-7K4Q9') === TRACK_FALLBACK && autoSettings({ trackUrl: 'javascript:alert(1)' }).trackUrl === '' && autoSettings({ trackUrl: 'https://x.com/order-tracking/' }).trackUrl === 'https://x.com/order-tracking/', 'bez stranice: opis umjesto linka; samo https');
+const ocSms = renderTemplate(DEFAULT_TEMPLATES.order_confirmed, { ...exampleVars('District Jewelers'), first_name: 'Sel', piece: 'grillz' });
+ok(ocSms.includes('DJ-7K4Q9') && ocSms.includes('?order=DJ-7K4Q9') && ocSms.includes('STOP') && !/\{[a-z_]+\}/.test(ocSms), `SMS potvrde: ${ocSms}`);
+const ocNo = renderTemplate(DEFAULT_TEMPLATES.order_confirmed, { ...exampleVars('District Jewelers'), tracking_url: TRACK_FALLBACK });
+ok(ocNo.includes("at our website's Order Tracking page with your order ID"), 'bez linka rečenica i dalje teče');
+ok(!/\{[a-z_]+\}/.test(renderTemplate(STEP_CONTENT.order_confirmed.email[1], exampleVars('District Jewelers'))), 'mejl potvrde: sve promjenljive popunjene');
 
 // ---------- Server ----------
 const ghl = async () => (await fetch(`${GHL}/_state`)).json();

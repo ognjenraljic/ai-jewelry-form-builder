@@ -36,6 +36,7 @@ export const EVENTS = {
   appt_noshow: ['jl appt no show', 'appts', 'Marked No-show (portal or GoHighLevel)'],
   appt_showed: ['jl appt showed no deposit', 'appts', 'Marked Done, still no deposit 2 hours later'],
   appt_cancelled: ['jl appt cancelled', 'appts', 'Cancelled (not moved to another time)'],
+  order_confirmed: ['jl order confirmed', 'reviews', 'The lead got an order number (Won): confirmation with the order ID and where to track it'],
   order_ready: ['jl order ready', 'reviews', 'Order moved to "Ready for pick up"'],
   picked_up: ['jl picked up', 'reviews', 'Marked "Picked up" on the order'],
   review_request: ['jl review request', 'reviews', 'Day after pick up (grillz 3 days; gifts 2 days after the occasion)'],
@@ -44,7 +45,7 @@ export const EVENT_TAGS = Object.values(EVENTS).map((e) => e[0]);
 // Poruke koje se šalju samo danju po kupčevom satu (prodaja i recenzija); podsjetnici za termin idu kad treba.
 const WINDOW = {
   offer_saved: 'day', offer_unopened: 'day', offer_expired: 'day', offer_closeout: 'day', refresh_ready: 'day', deposit_click: 'wide',
-  offer_24h: 'wide', offer_final: 'wide', order_ready: 'day', picked_up: 'wide', review_request: 'day', appt_showed: 'day',
+  offer_24h: 'wide', offer_final: 'wide', order_confirmed: 'wide', order_ready: 'day', picked_up: 'wide', review_request: 'day', appt_showed: 'day',
 };
 const WINDOWS = { day: [10, 19], wide: [9, 21] };
 
@@ -55,7 +56,7 @@ export const FIELDS = [
   ['jl_price', 'JL Price'], ['jl_option_2_price', 'JL Option 2 Price'], ['jl_offer_expires', 'JL Offer Expires'],
   ['jl_appt_type', 'JL Appt Type'], ['jl_appt_time', 'JL Appt Time'], ['jl_appt_location', 'JL Appt Location'],
   ['jl_meet_link', 'JL Meet Link'], ['jl_reschedule_url', 'JL Reschedule URL'], ['jl_order_no', 'JL Order No'], ['jl_order_status', 'JL Order Status'],
-  ['jl_occasion_date', 'JL Occasion Date'], ['jl_quote_message', 'JL Quote Message', 'LARGE_TEXT'],
+  ['jl_occasion_date', 'JL Occasion Date'], ['jl_tracking_url', 'JL Tracking URL'], ['jl_quote_message', 'JL Quote Message', 'LARGE_TEXT'],
 ];
 
 // Postavke (clients.data.automation; stari zapis ghl.auto se čita dok novi ne postoji). Sve što dođe spolja se čisti ovdje.
@@ -70,12 +71,15 @@ export function autoSettings(raw) {
     on: a.on === true, since: Number(a.since) || 0, offer: a.offer !== false, appts: a.appts !== false, reviews: a.reviews !== false,
     holdout: [0, 10, 20].includes(Number(a.holdout)) ? Number(a.holdout) : AUTO_DEFAULTS.holdout,
     reviewDays: int(a.reviewDays, 0, 14, AUTO_DEFAULTS.reviewDays), grillzReviewDays: int(a.grillzReviewDays, 0, 14, AUTO_DEFAULTS.grillzReviewDays),
-    texts: a.texts === 'quo' ? 'quo' : 'ghl', quoteMode: a.quoteMode === 'auto' ? 'auto' : 'approve', reviewLink: cleanReviewLink(a.reviewLink) || '', sender: /^[^<>]{1,40}$/.test(String(a.sender || '').trim()) ? String(a.sender).trim() : '',
+    texts: a.texts === 'quo' ? 'quo' : 'ghl', quoteMode: a.quoteMode === 'auto' ? 'auto' : 'approve', reviewLink: cleanReviewLink(a.reviewLink) || '', trackUrl: cleanReviewLink(a.trackUrl) || '', sender: /^[^<>]{1,40}$/.test(String(a.sender || '').trim()) ? String(a.sender).trim() : '',
     templates, disabled,
     // Needs attention (29.11.2026): id-jevi stavki koje je zlatar odbacio.
     dismissed: Array.isArray(a.dismissed) ? a.dismissed.map((x) => String(x).slice(0, 80)).slice(-300) : [],
   };
 }
+// Link za praćenje sa već upisanim brojem narudžbe; bez stranice radnje ide opis umjesto linka (poruka i dalje ima smisla).
+export const TRACK_FALLBACK = "our website's Order Tracking page";
+export const trackingUrl = (page, no) => (page && no ? `${page}${page.includes('?') ? '&' : '?'}order=${encodeURIComponent(no)}` : TRACK_FALLBACK);
 export const cleanReviewLink = (v) => { const t = String(v || '').trim(); return /^https:\/\/[^\s<>"']{4,280}$/.test(t) ? t : ''; };
 // Tekst poruke: do 600 znakova, bez < i >.
 export const cleanTemplate = (v) => { const t = String(v ?? '').trim(); return t.length > 0 && t.length <= 600 && !/[<>]/.test(t) ? t : ''; };
@@ -153,10 +157,12 @@ export function apptEvents(a, paid = false) {
   return out;
 }
 
-// Preuzimanje i recenzija. o = { leadId, readyAt, pickedAt, gift, occasion (YYYY-MM-DD), remake, grillz }.
+// Narudžba, preuzimanje i recenzija. o = { leadId, placedAt, readyAt, pickedAt, gift, occasion (YYYY-MM-DD), remake, grillz }.
 export function reviewEvents(o, st = AUTO_DEFAULTS, tz = 'UTC') {
   const out = [];
   const add = (ev, at, until) => out.push({ ev, key: `${ev}:${o.leadId}`, at, until });
+  // Potvrda narudžbe (2.12.2026): broj narudžbe i gdje se prati, čim lead dobije broj. Ako je komad već gotov, ide "Order ready".
+  if (o.placedAt && !o.readyAt && !o.pickedAt) add('order_confirmed', o.placedAt, o.placedAt + 3 * D);
   if (o.readyAt && !o.pickedAt) add('order_ready', o.readyAt, o.readyAt + 3 * D);
   if (o.pickedAt) {
     add('picked_up', o.pickedAt, o.pickedAt + 3 * D);
@@ -216,6 +222,7 @@ export const STEP_INFO = {
   appt_noshow: { name: 'No-show', when: 'When marked No-show', mkt: false },
   appt_showed: { name: 'Done, no deposit', when: '2 h after marked Done', mkt: true },
   appt_cancelled: { name: 'Cancelled', when: 'When cancelled', mkt: false },
+  order_confirmed: { name: 'Order confirmed', when: 'When the order ID is created', mkt: false },
   order_ready: { name: 'Order ready', when: 'Ready for pick up', mkt: false },
   picked_up: { name: 'Picked up', when: 'When marked Picked up', mkt: false },
   review_request: { name: 'Review request', when: 'Day after pick up', mkt: false },
@@ -230,8 +237,8 @@ export const FLOWS = [
     { label: 'Online consultation', evs: ['appt_booked', 'call_1h', 'call_10m'] },
     { label: 'After the appointment', evs: ['appt_noshow', 'appt_showed', 'appt_cancelled'] },
   ] },
-  { key: 'reviews', title: 'Pick up & review', lanes: [
-    { label: 'Order to review', evs: ['order_ready', 'picked_up', 'review_request'] },
+  { key: 'reviews', title: 'Order, pick up & review', lanes: [
+    { label: 'Order to review', evs: ['order_confirmed', 'order_ready', 'picked_up', 'review_request'] },
   ] },
 ];
 // Tekstovi za SMS preko Quo-a (iz docs/ghl-workflows-en.md, sekcija 6). null = nema SMS teksta (interni / zahvala u GHL-u).
@@ -256,6 +263,7 @@ export const DEFAULT_TEMPLATES = {
   appt_noshow: 'We missed you today, no worries. Want to pick another time? {reschedule_url}',
   appt_showed: "Great meeting you, {first_name}. Here's your {piece} with the price: {page_url} I'm holding it for you.",
   appt_cancelled: 'Got it, want to pick another time? {reschedule_url}',
+  order_confirmed: "Hi {first_name}, this is {sender} from {store}. Your {piece} order is confirmed! Order ID: {order_no}. Track it anytime at {tracking_url} with your order ID and the email you gave us. Reply STOP to opt out.",
   order_ready: 'Your {piece} is ready for pick up! Order {order_no}. Reply to set a time.',
   picked_up: null,
   review_request: "Hey {first_name}, this is {sender} from {store}. Hope you're loving the {piece}! If you have a minute, an honest Google review helps us a lot: {review_link} Reply STOP to opt out.",
@@ -283,6 +291,7 @@ export const STEP_CONTENT = {
   appt_noshow: { email: ['We missed you today', 'Hi {first_name},\n\nWe missed you today, no worries. Want to pick another time? {reschedule_url}' + sig] },
   appt_showed: { email: ['Your {piece}, as we discussed', "Hi {first_name},\n\nGreat meeting you. Here's your {piece} with the price: {page_url}\n\nI'm holding it for you." + sig] },
   appt_cancelled: { email: ['Want to pick another time?', 'Hi {first_name},\n\nGot it, your appointment is cancelled. Want to pick another time? {reschedule_url}' + sig] },
+  order_confirmed: { email: ['Your {piece} order is confirmed: {order_no}', "Hi {first_name},\n\nThank you! Your {piece} order is confirmed and we are getting started.\n\nYour order ID: {order_no}\n\nTrack your order anytime: go to {tracking_url} and enter your order ID and this email address. You will see each step as we move your piece along (CAD, wax and casting, stone setting, polish), and we will let you know when it is ready for pick up.\n\nPlease keep this email for your records. Questions? Just reply." + sig] },
   order_ready: { email: ['Your {piece} is ready for pick up', 'Hi {first_name},\n\nYour {piece} is ready for pick up! Order {order_no}.\n\nReply to set a time that works for you.' + sig] },
   picked_up: { email: ['Thank you, {first_name}', 'Hi {first_name},\n\nThank you for picking up your {piece}. Enjoy it, and if it ever needs a touch-up, just reply here.' + sig] },
   review_request: { email: ["How's your {piece}?", "Hi {first_name},\n\nHope you're loving the {piece}! If you have a minute, an honest Google review helps us a lot: {review_link}" + sig] },
@@ -292,7 +301,7 @@ export function sendWindow(ev) {
   const w = WINDOW[ev];
   return w === 'day' ? "10 am to 7 pm, customer's time" : w === 'wide' ? "9 am to 9 pm, customer's time" : ev === 'refresh_moved' ? 'Right away' : 'Exactly on time';
 }
-export const TEMPLATE_VARS = ['first_name', 'piece', 'page_url', 'price', 'offer_expires', 'appt_type', 'appt_time', 'appt_location', 'meet_link', 'reschedule_url', 'order_no', 'store', 'review_link', 'sender', 'quote_message'];
+export const TEMPLATE_VARS = ['first_name', 'piece', 'page_url', 'price', 'offer_expires', 'appt_type', 'appt_time', 'appt_location', 'meet_link', 'reschedule_url', 'order_no', 'tracking_url', 'store', 'review_link', 'sender', 'quote_message'];
 // Zamjena {var}; nepoznata promjenljiva ostaje, prazna vrijednost nestaje a razmaci se sređuju.
 export function renderTemplate(tpl, vars) {
   let t = String(tpl || '').replace(/\{([a-z_]+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? '') : m));
@@ -305,7 +314,7 @@ export function renderTemplate(tpl, vars) {
 }
 export const exampleVars = (store = 'Your Store') => ({
   first_name: 'Ava', piece: 'grillz', page_url: 'https://jewelrylead.com/p/abc123', price: '$1,850', offer_expires: 'Mon, Dec 1, 5:00 PM', appt_type: 'Studio visit',
-  appt_time: 'Tue, Dec 2, 11:00 AM', appt_location: '1550 Larimer St, Denver', meet_link: '', reschedule_url: 'https://jewelrylead.com/p/abc123#appts', order_no: 'DJ-7K4Q9',
+  appt_time: 'Tue, Dec 2, 11:00 AM', appt_location: '1550 Larimer St, Denver', meet_link: '', reschedule_url: 'https://jewelrylead.com/p/abc123#appts', order_no: 'DJ-7K4Q9', tracking_url: trackingUrl('https://yourstore.com/order-tracking/', 'DJ-7K4Q9'),
   store, review_link: 'https://g.page/r/your-review-link', sender: store,
   quote_message: `Hey Ava, your custom grillz design and price are ready.\n\nSee your design and quote: https://jewelrylead.com/p/abc123\n\n${store}`,
 });

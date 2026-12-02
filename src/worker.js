@@ -21,7 +21,7 @@ import { areaOf } from '../public/area-codes.js';
 import { ghlPublic, sealGhlToken, openGhlToken, validLocationId, validPit, ghlPipelines, guessStages, ghlPushLead, ghlPushStatus, ghlPushTags, GHL_STATUSES, GHL_BASE, oppName, ghlRenameOpp, guessOrderStages, ghlUsers, ghlPushOrder, ghlPushOrderStage, ghlReadOrderStage, prodReady, ORDER_KEYS,
   ghlCalendars, ghlFreeSlots, ghlBookAppointment, ghlCancelAppointment, ghlAddNote, ghlEnsureContact, ghlSetAddress, ghlSendSms, hookPayload,
   ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret } from './ghl.js';
-import { sendTime, localHour, EVENTS, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
+import { sendTime, localHour, EVENTS, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, trackingUrl, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
 import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
 import { QUO_BASE, sealQuoKey, openQuoKey, quoNumbers, quoSend, quoCreateWebhook, quoDeleteWebhook, toE164, isUsNumber, maskPhone, STOP_WORDS, START_WORDS, verifyQuoSignature } from './quo.js';
 import { KINDS, KIND_LABEL, TIMEZONES, bookingSettings, cleanBooking, kindsOn, nativeSlots, ghlSlotsToDays, zonedToUtc, zonedYmd, addDays, whenText, icsFor, cleanFulfillment, fulfillmentText, depositLink } from './booking.js';
@@ -3290,6 +3290,7 @@ async function portalWorkflows(request, env, ctx, client, sess, p) {
     }
     if ('quoteMode' in b) { if (!['approve', 'auto'].includes(b.quoteMode)) return bad('The quote can go out after you approve it, or automatically.'); next.quoteMode = b.quoteMode; }
     if ('reviewLink' in b) { const v = String(b.reviewLink || '').trim(); if (v && !cleanReviewLink(v)) return bad('The review link must start with https://.'); next.reviewLink = v; }
+    if ('trackUrl' in b) { const v = String(b.trackUrl || '').trim(); if (v && !cleanReviewLink(v)) return bad('The order tracking page must start with https://.'); next.trackUrl = v; }
     if ('sender' in b) { const v = String(b.sender || '').trim(); if (v.length > 40 || /[<>]/.test(v)) return bad('The name is up to 40 characters, no < or >.'); next.sender = v; }
     if (b.templates && typeof b.templates === 'object') {
       for (const [k, v] of Object.entries(b.templates)) {
@@ -5281,6 +5282,7 @@ async function autoFields(env, row, { tl, appt, storeTz, origin = ORIGIN_BASE } 
     jl_price: usd(quotePrice(q.picked?.price) || q.picked?.total), jl_option_2_price: q.fit?.show ? usd(quotePrice(q.fit?.price) || q.fit?.total) : '',
     jl_offer_expires: tl?.deadline ? whenText(tl.deadline, storeTz) : '',
     jl_quote_message: typeof q.picked?.msg === 'string' ? q.picked.msg : '', jl_order_no: row.order_no || '', jl_order_status: o ? (o.pickedAt ? 'Picked up' : ORDER_STAGES[o.stage].label) : '', jl_occasion_date: o?.occasion || '',
+    jl_tracking_url: row.order_no ? trackingUrl(autoOf(parseJson(row.client_data)).trackUrl, row.order_no) : '',
   };
   if (appt) {
     const video = appt.kind === 'online' && appt.via === 'video';
@@ -5429,14 +5431,14 @@ async function collectAutoJobs(env, client, d, st, now, onlyLeads = null) {
   }
   // Preuzimanje i recenzija (R1-R3).
   if (st.reviews) {
-    const rows = (await env.DB.prepare(`${SEL}${only} AND l.order_no IS NOT NULL AND (json_extract(l.order_data, '$.at.ready') > ? OR json_extract(l.order_data, '$.pickedAt') > ?)`)
-      .bind(client.id, ...onlyArg, now - 5 * 864e5, now - 120 * 864e5).all()).results;
+    const rows = (await env.DB.prepare(`${SEL}${only} AND l.order_no IS NOT NULL AND (json_extract(l.order_data, '$.at.placed') > ? OR json_extract(l.order_data, '$.at.ready') > ? OR json_extract(l.order_data, '$.pickedAt') > ?)`)
+      .bind(client.id, ...onlyArg, now - 5 * 864e5, now - 5 * 864e5, now - 120 * 864e5).all()).results;
     for (const r of rows) {
       leads.set(r.id, r);
       const o = parseOrder(r.order_data);
       // Preuzimanje prije paljenja Automations ne dobija zahvalu ni molbu za recenziju naknadno.
       if (since && o.pickedAt && Number(o.pickedAt) < since) continue;
-      const evs = reviewEvents({ leadId: r.id, readyAt: o.stage === LAST_STAGE ? Number(o.at.ready) || null : null, pickedAt: o.pickedAt, gift: o.gift, occasion: o.occasion, remake: o.remake, grillz: parseJson(r.answers).type === 'grillz' }, st, storeTz);
+      const evs = reviewEvents({ leadId: r.id, placedAt: Number(o.at.placed) || null, readyAt: o.stage === LAST_STAGE ? Number(o.at.ready) || null : null, pickedAt: o.pickedAt, gift: o.gift, occasion: o.occasion, remake: o.remake, grillz: parseJson(r.answers).type === 'grillz' }, st, storeTz);
       for (const e of evs) jobs.push({ ...e, lead: r.id, tz: validTz(parseJson(r.page).tz) || storeTz });
     }
   }
@@ -5546,7 +5548,7 @@ function tplVars(st, r, values) {
   return {
     first_name: String(r.name || '').trim().split(/\s+/)[0] || 'there', piece: values.jl_piece, page_url: values.jl_page_url, price: values.jl_price, offer_expires: values.jl_offer_expires,
     appt_type: values.jl_appt_type, appt_time: values.jl_appt_time, appt_location: values.jl_appt_location, meet_link: values.jl_meet_link, reschedule_url: values.jl_reschedule_url,
-    order_no: values.jl_order_no, store, review_link: st.reviewLink, sender: st.sender || store, quote_message: values.jl_quote_message,
+    order_no: values.jl_order_no, tracking_url: values.jl_tracking_url, store, review_link: st.reviewLink, sender: st.sender || store, quote_message: values.jl_quote_message,
   };
 }
 // Tačan tekst SMS-a za događaj (isti za slanje i za pregled prije slanja).
@@ -5831,7 +5833,7 @@ async function orderTrack(request, env) {
       FROM leads l JOIN forms f ON f.id = l.form_id JOIN clients c ON c.id = f.client_id WHERE l.order_no = ?`).bind(no).first() : null;
   const hit = !!row && safeEqual(String(row.email || '').trim().toLowerCase(), email);
   await env.DB.prepare('INSERT INTO order_lookups (net, at, ok) VALUES (?,?,?)').bind(net, now, hit ? 1 : 0).run();
-  if (!hit) return trackJson({ error: 'We could not find an order with that number and email. Check the order ID in your receipt email.' }, 404);
+  if (!hit) return trackJson({ error: 'We could not find an order with that number and email. Check the order ID in your order confirmation (text or email) and use the email you gave us.' }, 404);
   let form = {};
   try { form = JSON.parse(row.form_data || '{}') || {}; } catch {}
   let a = {};

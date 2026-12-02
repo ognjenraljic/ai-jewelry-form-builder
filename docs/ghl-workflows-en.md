@@ -48,6 +48,7 @@ JewelryLead knows where every customer stands, so **JewelryLead decides when eac
 | `jl appt no show` | marked No-show | informational |
 | `jl appt showed no deposit` | marked Done, still no deposit 2 h later | sales |
 | `jl appt cancelled` | cancelled (not moved) | informational |
+| `jl order confirmed` | the lead got an order number (Won): order ID and where to track it | informational |
 | `jl order ready` | order moved to "Ready for pick up" | informational |
 | `jl picked up` | marked "Picked up" | informational |
 | `jl review request` | day after pick up (grillz 3 days, gifts 2 days after the occasion) | review request |
@@ -170,6 +171,7 @@ Message texts (from Enrique, always with the store name and STOP in the first me
 - `jl appt cancelled`: "Got it, want to pick another time? {{contact.jl_reschedule_url}}"
 
 **Pick up and review**
+- `jl order confirmed`: "Hi {{contact.first_name}}, this is District Jewelers. Your {{contact.jl_piece}} order is confirmed! Order ID: {{contact.jl_order_no}}. Track it anytime at {{contact.jl_tracking_url}} with your order ID and the email you gave us. Reply STOP to opt out."
 - `jl order ready`: "Your {{contact.jl_piece}} is ready for pick up! Order {{contact.jl_order_no}}. Reply to set a time."
 - `jl picked up`: no review link. Just a "Thank you" from Enrique (or a Task for Enrique to send the reveal clip). Optional +10 days, marketing consent only: "Tag @district in a pic with your piece, we'd love to repost it."
 - `jl review request`: If/Else tag `review requested` → end. Otherwise **Send Review Request** (text or email by consent) + Add tag `review requested`. Text in Reputation Settings: "Hey {{contact.first_name}}, Enrique from District. Hope you're loving the {{contact.jl_piece}}! If you have a minute, an honest Google review helps us a lot: {review_link}. Reply STOP to opt out."

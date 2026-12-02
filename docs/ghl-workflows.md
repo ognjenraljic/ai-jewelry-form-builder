@@ -48,6 +48,7 @@ JewelryLead zna stanje svakog kupca, pa **on odlučuje kad ide koja poruka**. U 
 | `jl appt no show` | označen No-show | informativna |
 | `jl appt showed no deposit` | Done, 2 h kasnije još bez depozita | prodaja |
 | `jl appt cancelled` | otkazan (ne pomjeren) | informativna |
+| `jl order confirmed` | lead dobio broj narudžbe (Won): broj i gdje se prati | informativna |
 | `jl order ready` | narudžba "Ready for pick up" | informativna |
 | `jl picked up` | označeno "Picked up" | informativna |
 | `jl review request` | dan poslije preuzimanja (grillz 3 dana, poklon 2 dana poslije prilike) | zahtjev za recenziju |
@@ -168,6 +169,7 @@ Tekstovi (engleski, od Enriquea, uvijek sa imenom radnje i STOP u prvoj poruci):
 - `jl appt cancelled`: "Got it, want to pick another time? {{contact.jl_reschedule_url}}"
 
 **Preuzimanje i recenzija**
+- `jl order confirmed`: "Hi {{contact.first_name}}, this is District Jewelers. Your {{contact.jl_piece}} order is confirmed! Order ID: {{contact.jl_order_no}}. Track it anytime at {{contact.jl_tracking_url}} with your order ID and the email you gave us. Reply STOP to opt out."
 - `jl order ready`: "Your {{contact.jl_piece}} is ready for pick up! Order {{contact.jl_order_no}}. Reply to set a time."
 - `jl picked up`: bez linka za recenziju. Samo "Thank you" od Enriquea (ili Task Enriqueu da pošalje klip reveal-a). Opciono +10 dana, samo uz marketing pristanak: "Tag @district in a pic with your piece, we'd love to repost it."
 - `jl review request`: If/Else tag `review requested` → kraj. Inače **Send Review Request** (SMS ili mejl po pristanku) + Add tag `review requested`. Tekst u Reputation Settings: "Hey {{contact.first_name}}, Enrique from District. Hope you're loving the {{contact.jl_piece}}! If you have a minute, an honest Google review helps us a lot: {review_link}. Reply STOP to opt out."

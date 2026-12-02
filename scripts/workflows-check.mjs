@@ -998,5 +998,34 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   ok(w.every((s) => /^Ready, not used yet\./.test(s.hint)), 'Quo korak bez slanja: hint "Ready, not used yet" sa objašnjenjem');
 }
 
+// ---------- 13. Potvrda narudžbe (2.12.2026): broj narudžbe i link za praćenje čim lead postane Won ----------
+{
+  const O = await mkClient('QA Order');
+  await fetch(`${BASE}/api/portal/ghl`, { method: 'PUT', headers: O.C, body: JSON.stringify({ token: 'pit-local-test-token-1234567890', locationId: 'LOC1234567890ab', enabled: true }) });
+  const fo = await fetch(`${BASE}/api/portal/ghl/fields`, { method: 'POST', headers: O.C, body: '{}' }).then(j);
+  ok(fo.body.fields?.jl_tracking_url === 'contact.jl_tracking_url', 'polje JL Tracking URL napravljeno');
+  ok((await O.put({ trackUrl: 'javascript:alert(1)' })).status === 400, 'stranica za praćenje: samo https');
+  const tu = 'https://district.test/order-tracking/';
+  ok((await O.put({ on: true, holdout: 0, trackUrl: tu })).body.automation.trackUrl === tu, 'stranica za praćenje sačuvana');
+  const v0 = (await O.wf()).body;
+  ok(v0.flows.find((f) => f.key === 'reviews').lanes[0].steps[0].ev === 'order_confirmed', 'tok "Order, pick up & review" počinje potvrdom narudžbe');
+  const LO = await mkLead(O, { name: 'Oli Order', phone: '303 555 0701' });
+  await fetch(`${BASE}/api/portal/leads/${LO.id}`, { method: 'PATCH', headers: O.C, body: JSON.stringify({ status: 'won' }) });
+  const no = (await fetch(`${BASE}/api/portal/leads`, { headers: O.C }).then(j)).body.leads.find((l) => l.id === LO.id)?.order?.no;
+  ok(/^[A-Z0-9]{1,4}-[2-9A-Z]{5}$/.test(no || ''), `Won: lead dobija broj narudžbe (${no})`);
+  await sweep(dayTime(Date.now() + 60_000));
+  const g = await ghl();
+  const c = Object.values(g.contacts).find((x) => x.email === LO.email);
+  const tags = g.tagLog.filter((x) => x.contact === c?.id && x.op === 'add').map((x) => x.tags[0]);
+  const def = g.fields.find((f) => f.fieldKey === 'contact.jl_tracking_url');
+  const val = (k) => c?.customFields?.find((f) => f.id === g.fields.find((d) => d.fieldKey === `contact.${k}`)?.id)?.field_value;
+  ok(tags.includes('jl order confirmed'), `GHL: tag "jl order confirmed" (${tags.join(', ')})`);
+  ok(!!def && val('jl_tracking_url') === `${tu}?order=${no}` && val('jl_order_no') === no, `GHL: polja JL Order No i JL Tracking URL (${val('jl_tracking_url')})`);
+  await sweep(dayTime(Date.now() + 2 * HR));
+  const again = (await ghl()).tagLog.filter((x) => x.contact === c?.id && x.op === 'add' && x.tags[0] === 'jl order confirmed').length;
+  ok(again === 1, `potvrda ide jednom (${again})`);
+  await O.put({ on: false });
+}
+
 console.log(`\n${passes} OK, ${fails} FAIL`);
 process.exit(fails ? 1 : 0);

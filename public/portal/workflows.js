@@ -91,7 +91,9 @@ const ro = () => C.readOnly();
 const dis = () => (ro() ? 'disabled' : '');
 const vars = (d) => {
   const a = d.automation;
-  return { ...d.meta.example, store: d.meta.store, sender: a.sender || d.meta.store, review_link: a.reviewLink || d.meta.example.review_link };
+  const no = d.meta.example.order_no;
+  return { ...d.meta.example, store: d.meta.store, sender: a.sender || d.meta.store, review_link: a.reviewLink || d.meta.example.review_link,
+    tracking_url: a.trackUrl ? `${a.trackUrl}${a.trackUrl.includes('?') ? '&' : '?'}order=${no}` : d.meta.example.tracking_url };
 };
 // Isto kao renderTemplate na serveru (src/automations.js): zamjene, sređeni razmaci, "it's X from X" -> "it's X".
 function render(tpl, v) {
@@ -121,7 +123,7 @@ const chans = (s) => [
 ].filter(Boolean);
 const badges = (s) => `<span class="wf-chs">${chans(s).map(([k, ic, t]) => `<i class="wf-ch is-${k}">${ic}${C.esc(t)}</i>`).join('')}</span>`;
 // Isti tekst sa poljima GoHighLevel kontakta, spreman za lijepljenje u workflow.
-const GHL_FIELD = { first_name: '{{contact.first_name}}', piece: '{{contact.jl_piece}}', page_url: '{{contact.jl_page_url}}', price: '{{contact.jl_price}}', offer_expires: '{{contact.jl_offer_expires}}', appt_type: '{{contact.jl_appt_type}}', appt_time: '{{contact.jl_appt_time}}', appt_location: '{{contact.jl_appt_location}}', meet_link: '{{contact.jl_meet_link}}', reschedule_url: '{{contact.jl_reschedule_url}}', order_no: '{{contact.jl_order_no}}' };
+const GHL_FIELD = { first_name: '{{contact.first_name}}', piece: '{{contact.jl_piece}}', page_url: '{{contact.jl_page_url}}', price: '{{contact.jl_price}}', offer_expires: '{{contact.jl_offer_expires}}', appt_type: '{{contact.jl_appt_type}}', appt_time: '{{contact.jl_appt_time}}', appt_location: '{{contact.jl_appt_location}}', meet_link: '{{contact.jl_meet_link}}', reschedule_url: '{{contact.jl_reschedule_url}}', order_no: '{{contact.jl_order_no}}', tracking_url: '{{contact.jl_tracking_url}}' };
 const forGhl = (t, d) => String(t || '').replace(/\{([a-z_]+)\}/g, (m, k) => GHL_FIELD[k] || (k === 'store' ? d.meta.store : k === 'sender' ? d.automation.sender || d.meta.store : k === 'review_link' ? d.automation.reviewLink || '[your Google review link]' : m));
 // Ugašen korak (npr. Automations off) i dalje pokazuje stanje GHL workflowa, da se postavka provjeri prije paljenja.
 // "Waiting" na Quo koraku znači spreman, a još nijedan kupac nije stigao do njega (29.11.2026).
@@ -230,6 +232,7 @@ function channelCard(d) {
       <div class="wf-grid2">
         <label><span>Your name in texts</span><input class="in" maxlength="40" placeholder="${C.esc(d.meta.store)}" data-wf-sender value="${C.esc(d.automation.sender)}" ${dis()} /></label>
         <label><span>Google review link</span><input class="in" placeholder="https://search.google.com/local/writereview?placeid=..." data-wf-review value="${C.esc(d.automation.reviewLink)}" ${dis()} /></label>
+        <label><span>Order tracking page</span><input class="in" placeholder="https://yourstore.com/order-tracking/" data-wf-track value="${C.esc(d.automation.trackUrl || '')}" ${dis()} /></label>
       </div>
       <p class="wf-help">Used for texts sent through Quo and in the copy buttons for your GoHighLevel workflows.</p>
     </div>
@@ -620,6 +623,7 @@ function onChange(e) {
   if (t.hasAttribute('data-wf-number') && t.value) act('number', async () => { const r = await post('number', { id: t.value }); W.flash = r.quo.webhook ? { kind: 'good', text: 'Number saved. Replies and delivery receipts are on.' } : null; return r; });
   else if (t.hasAttribute('data-wf-sender')) act('sender', () => put({ sender: t.value.trim() }));
   else if (t.hasAttribute('data-wf-review')) act('review', () => put({ reviewLink: t.value.trim() }));
+  else if (t.hasAttribute('data-wf-track')) act('track', () => put({ trackUrl: t.value.trim() }));
 }
 function updatePreview() {
   const d = W.data;
