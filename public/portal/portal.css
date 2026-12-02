@@ -2308,3 +2308,6 @@ button.pill.to-approve:hover { background: color-mix(in srgb, var(--c-metals) 26
 .wf-pstate:has(.wf-info:hover), .wf-pstate:has(.wf-info:focus) { z-index: 31; }
 .wf-pstate .wf-guide b, .wf-pstate .wf-guide li, .wf-pstate .wf-guide code { text-transform: none; letter-spacing: 0; }
 .wf-pstate .wf-guide > b { font-size: 13.5px; color: var(--ink); }
+
+/* Prekidač cijelog toka u zaglavlju (2.12.2026) */
+.wf-flow-sw { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; color: var(--ink-faint); cursor: pointer; }

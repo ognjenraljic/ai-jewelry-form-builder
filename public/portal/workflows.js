@@ -259,7 +259,7 @@ function flowCard(f, d) {
   const live = new Set(f.lanes.flatMap((l) => l.steps.filter((s) => s.state === 'live').map((s) => s.ev))).size;
   const msgs = W.view[f.key] === 'messages';
   return `<div class="wf-card wf-flow is-${f.state}">
-    <div class="wf-flow-top"><span class="wf-flow-ic" aria-hidden="true">${FLOW_ICON[f.key] || ICON.fOffer}</span><h3>${C.esc(f.title)}</h3>${flowPill(f, d)}<span class="wf-sub">${total ? `${live} of ${plural(total, 'step')} live` : 'All steps off'}</span>
+    <div class="wf-flow-top"><span class="wf-flow-ic" aria-hidden="true">${FLOW_ICON[f.key] || ICON.fOffer}</span><h3>${C.esc(f.title)}</h3>${flowPill(f, d)}<label class="wf-flow-sw">${sw(d.automation[f.key] !== false, `data-wf="flow" data-k="${C.esc(f.key)}"`, `Turn ${f.title} on or off`)}</label><span class="wf-sub">${total ? `${live} of ${plural(total, 'step')} live` : 'All steps off'}</span>
       <div class="wf-seg wf-seg-s" role="group" aria-label="${C.esc(f.title)} view"><button type="button" class="${msgs ? '' : 'on'}" data-wf="fview" data-k="${C.esc(f.key)}" data-v="diagram" aria-pressed="${!msgs}">Diagram</button><button type="button" class="${msgs ? 'on' : ''}" data-wf="fview" data-k="${C.esc(f.key)}" data-v="messages" aria-pressed="${msgs}">Messages</button></div></div>
     ${msgs ? messagesView(f, d) : f.lanes.map((l) => `<div class="wf-lane-wrap"><p class="wf-lane-label">${C.esc(l.label)}</p><div class="wf-lane">${l.steps.map(node).join('')}</div></div>`).join('')}
   </div>`;
@@ -627,6 +627,8 @@ function onClick(e) {
   }
   if (a === 'holdout') { if (Number(t.dataset.v) === Number(d.automation.holdout)) return; return void act('holdout', () => put({ holdout: Number(t.dataset.v) })); }
   if (a === 'qmode') { if (t.dataset.v === d.automation.quoteMode) return; return void act('qmode', () => put({ quoteMode: t.dataset.v })); }
+  // Prekidač cijelog toka (2.12.2026): Quote follow-ups / Appointments / Order, pick up & review.
+  if (a === 'flow') { const k = t.dataset.k; return void act('flow', () => put({ [k]: d.automation[k] === false })); }
   if (a === 'step') { const cur = findStep(d, t.dataset.ev); return void act('step', () => put({ disabled: { [t.dataset.ev]: !cur.disabled } })); }
   if (a === 'tpl-save') { const ev = t.dataset.ev; const v = (W.drafts[ev] ?? findStep(d, ev).template ?? '').trim(); return void act('tpl', async () => { const r = await put({ templates: { [ev]: v === findStep(d, ev).defaultTemplate ? '' : v } }); delete W.drafts[ev]; W.flash = { kind: 'good', text: 'Message saved.' }; return r; }); }
   if (a === 'tpl-reset') { const ev = t.dataset.ev; return void act('tpl', async () => { const r = await put({ templates: { [ev]: '' } }); delete W.drafts[ev]; return r; }); }
