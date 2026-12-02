@@ -1000,6 +1000,7 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
 
 // ---------- 13. Potvrda narudžbe (2.12.2026): broj narudžbe i link za praćenje čim lead postane Won ----------
 {
+  const stepOfO = (v, ev) => v.flows.flatMap((f) => f.lanes.flatMap((l) => l.steps)).find((s) => s.ev === ev);
   const O = await mkClient('QA Order');
   await fetch(`${BASE}/api/portal/ghl`, { method: 'PUT', headers: O.C, body: JSON.stringify({ token: 'pit-local-test-token-1234567890', locationId: 'LOC1234567890ab', enabled: true }) });
   const fo = await fetch(`${BASE}/api/portal/ghl/fields`, { method: 'POST', headers: O.C, body: '{}' }).then(j);
@@ -1007,6 +1008,13 @@ ok(stepOf(r.body, 'offer_24h').isDefaultTemplate, 'Reset to default vraća podra
   ok((await O.put({ trackUrl: 'javascript:alert(1)' })).status === 400, 'stranica za praćenje: samo https');
   const tu = 'https://district.test/order-tracking/';
   ok((await O.put({ on: true, holdout: 0, trackUrl: tu })).body.automation.trackUrl === tu, 'stranica za praćenje sačuvana');
+  ok(stepOfO((await O.wf()).body, 'order_confirmed')?.disabled === true, 'potvrda narudžbe kreće isključena');
+  const LX = await mkLead(O, { name: 'Ula Off', phone: '303 555 0702' });
+  await fetch(`${BASE}/api/portal/leads/${LX.id}`, { method: 'PATCH', headers: O.C, body: JSON.stringify({ status: 'won' }) });
+  await sweep(dayTime(Date.now() + 60_000));
+  const gx = await ghl(); const cx = Object.values(gx.contacts).find((x) => x.email === LX.email);
+  ok(!gx.tagLog.some((x) => x.contact === cx?.id && x.op === 'add' && x.tags[0] === 'jl order confirmed'), 'isključena: Won lead ne dobija potvrdu');
+  ok((await O.put({ disabled: { order_confirmed: false } })).body.automation.disabled.order_confirmed === false && stepOfO((await O.wf()).body, 'order_confirmed')?.disabled === false, 'upaljena preko prekidača');
   const v0 = (await O.wf()).body;
   ok(v0.flows.find((f) => f.key === 'reviews').lanes[0].steps[0].ev === 'order_confirmed', 'tok "Order, pick up & review" počinje potvrdom narudžbe');
   const LO = await mkLead(O, { name: 'Oli Order', phone: '303 555 0701' });

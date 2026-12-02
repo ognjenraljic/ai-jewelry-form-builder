@@ -70,6 +70,7 @@ ok(reviewEvents({ leadId: 'L', pickedAt: T0, remake: true }, st).map((e) => e.ev
 const share = Array.from({ length: 2000 }, (_, i) => inHoldout(`lead${i}x`, 10)).filter(Boolean).length;
 ok(share > 150 && share < 250 && inHoldout('abc', 10) === inHoldout('abc', 10), `kontrolna grupa ~10% i stalna (${share}/2000)`);
 ok(new Set(Object.values(EVENTS).map((e) => e[0])).size === Object.keys(EVENTS).length, 'svaki događaj ima svoj tag');
+ok(autoSettings({}).disabled.order_confirmed === true && autoSettings({ disabled: { order_confirmed: false } }).disabled.order_confirmed === false && autoSettings({ disabled: { order_ready: true } }).disabled.order_confirmed === true, 'potvrda narudžbe kreće isključena, upaljena ostaje upaljena');
 ok(trackingUrl('https://x.com/order-tracking/', 'DJ-7K4Q9') === 'https://x.com/order-tracking/?order=DJ-7K4Q9' && trackingUrl('https://x.com/t?a=1', 'DJ-7K4Q9') === 'https://x.com/t?a=1&order=DJ-7K4Q9', 'link za praćenje nosi broj narudžbe');
 ok(trackingUrl('', 'DJ-7K4Q9') === TRACK_FALLBACK && autoSettings({ trackUrl: 'javascript:alert(1)' }).trackUrl === '' && autoSettings({ trackUrl: 'https://x.com/order-tracking/' }).trackUrl === 'https://x.com/order-tracking/', 'bez stranice: opis umjesto linka; samo https');
 const ocSms = renderTemplate(DEFAULT_TEMPLATES.order_confirmed, { ...exampleVars('District Jewelers'), first_name: 'Sel', piece: 'grillz' });

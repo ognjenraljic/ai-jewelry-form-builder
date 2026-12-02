@@ -21,7 +21,7 @@ import { areaOf } from '../public/area-codes.js';
 import { ghlPublic, sealGhlToken, openGhlToken, validLocationId, validPit, ghlPipelines, guessStages, ghlPushLead, ghlPushStatus, ghlPushTags, GHL_STATUSES, GHL_BASE, oppName, ghlRenameOpp, guessOrderStages, ghlUsers, ghlPushOrder, ghlPushOrderStage, ghlReadOrderStage, prodReady, ORDER_KEYS,
   ghlCalendars, ghlFreeSlots, ghlBookAppointment, ghlCancelAppointment, ghlAddNote, ghlEnsureContact, ghlSetAddress, ghlSendSms, hookPayload,
   ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret } from './ghl.js';
-import { sendTime, localHour, EVENTS, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, trackingUrl, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
+import { sendTime, localHour, EVENTS, DEFAULT_OFF, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, trackingUrl, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
 import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
 import { QUO_BASE, sealQuoKey, openQuoKey, quoNumbers, quoSend, quoCreateWebhook, quoDeleteWebhook, toE164, isUsNumber, maskPhone, STOP_WORDS, START_WORDS, verifyQuoSignature } from './quo.js';
 import { KINDS, KIND_LABEL, TIMEZONES, bookingSettings, cleanBooking, kindsOn, nativeSlots, ghlSlotsToDays, zonedToUtc, zonedYmd, addDays, whenText, icsFor, cleanFulfillment, fulfillmentText, depositLink } from './booking.js';
@@ -3303,7 +3303,7 @@ async function portalWorkflows(request, env, ctx, client, sess, p) {
     if (b.disabled && typeof b.disabled === 'object') {
       for (const [k, v] of Object.entries(b.disabled)) {
         if (!(k in EVENTS)) return bad(`Unknown step "${k}".`);
-        if (v === true) next.disabled[k] = true; else delete next.disabled[k];
+        if (v === true) next.disabled[k] = true; else if (DEFAULT_OFF.includes(k)) next.disabled[k] = false; else delete next.disabled[k];
       }
     }
     const out = autoSettings(next);

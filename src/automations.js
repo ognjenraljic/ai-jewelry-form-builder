@@ -42,6 +42,8 @@ export const EVENTS = {
   review_request: ['jl review request', 'reviews', 'Day after pick up (grillz 3 days; gifts 2 days after the occasion)'],
 };
 export const EVENT_TAGS = Object.values(EVENTS).map((e) => e[0]);
+// Koraci koji su za svaku radnju isključeni dok ih sama ne upali (2.12.2026: potvrda narudžbe, prvo GHL workflow pa paljenje).
+export const DEFAULT_OFF = ['order_confirmed'];
 // Poruke koje se šalju samo danju po kupčevom satu (prodaja i recenzija); podsjetnici za termin idu kad treba.
 const WINDOW = {
   offer_saved: 'day', offer_unopened: 'day', offer_expired: 'day', offer_closeout: 'day', refresh_ready: 'day', deposit_click: 'wide',
@@ -67,6 +69,8 @@ export function autoSettings(raw) {
   for (const [k, v] of Object.entries(a.templates && typeof a.templates === 'object' ? a.templates : {})) if (k in DEFAULT_TEMPLATES && DEFAULT_TEMPLATES[k] && cleanTemplate(v)) templates[k] = String(v).trim();
   const disabled = {};
   for (const [k, v] of Object.entries(a.disabled && typeof a.disabled === 'object' ? a.disabled : {})) if (k in EVENTS && v === true) disabled[k] = true;
+  // Novi koraci koji kreću isključeni: radnja ih sama upali u Workflows (sačuvano kao false).
+  for (const k of DEFAULT_OFF) disabled[k] = a.disabled?.[k] !== false;
   return {
     on: a.on === true, since: Number(a.since) || 0, offer: a.offer !== false, appts: a.appts !== false, reviews: a.reviews !== false,
     holdout: [0, 10, 20].includes(Number(a.holdout)) ? Number(a.holdout) : AUTO_DEFAULTS.holdout,
