@@ -130,6 +130,66 @@ export function ghlBadReason(dl) {
     return k === 'sms' ? 'GoHighLevel could not deliver the text. It usually means no registered phone number or an unapproved A2P registration.' : 'GoHighLevel could not deliver the email. The address may be wrong or blocked.';
   }).join(' ');
 }
+// Objašnjenje greške za zlatara (4.12.2026): šta znači i zašto poruka nije stigla, običnim riječima.
+// Ulaz je sirov tekst greške (GHL, Quo ili naša rečenica iz carrierReason). Redoslijed je bitan: prvo uži slučajevi.
+const EXPLAIN = [
+  [/no numbers? available|buy a number/i, {
+    short: 'no texting number',
+    why: 'GoHighLevel has no phone number to send texts from, so the text never left. The customer did nothing wrong.' }],
+  [/opt(ed)?[ -]?out|unsubscribed|\bSTOP\b|21610|\bDND\b|do not disturb/i, {
+    short: 'customer opted out',
+    why: 'The customer replied STOP or has Do Not Disturb turned on in GoHighLevel. Texts to them are blocked on purpose, so this one was not sent.',
+    fix: 'Do not text them again. Email or call if they agreed to it.' }],
+  [/30034|unregistered|a2p|10dlc|30032|toll[- ]free.*(verif|not)/i, {
+    short: 'sending number not registered',
+    why: "US carriers block texts from business numbers without an approved registration (A2P 10DLC, or toll-free verification). The customer's number is fine: every text from this sending number is blocked until the registration is approved.",
+    fix: 'Finish the A2P registration (GoHighLevel: Settings → Phone Numbers → Trust Center, or Quo → Settings → Trust Center). Until then, call or email the customer.' }],
+  [/landline|21614|not a mobile|30006|cannot receive (sms|text)/i, {
+    short: 'landline',
+    why: 'The number the customer gave is a landline. Landlines cannot receive texts, so the carrier dropped it.',
+    fix: 'Call the customer on that number, or email them.' }],
+  [/unreachable|switched off|30003|out of (coverage|service)/i, {
+    short: 'phone unreachable',
+    why: "The customer's phone was off or out of coverage, and the carrier stopped trying to deliver the text.",
+    fix: 'Try again later, or call or email the customer.' }],
+  [/spam|filtered|30007|blocked by (the )?carrier|carrier (violation|block)/i, {
+    short: 'blocked as spam',
+    why: "The carrier's spam filter stopped the text. It happens with links or new sending numbers; the customer's number itself is fine.",
+    fix: "Call or email the customer. If it keeps happening, check the sending number's registration." }],
+  [/invalid|not (a )?valid|21211|21612|30005|unknown (destination|number)|no longer active|does not exist|not in service|incorrect (phone|number)|unallocated/i, {
+    short: 'invalid number',
+    why: 'The phone number the customer typed in the form does not exist or is incomplete (a missing or extra digit, or a wrong area code). The carrier rejected it, so the text never reached anyone.',
+    fix: 'Check the number on the lead. If it looks wrong, email the customer and ask for the right one; after you correct it, the next texts will go through.' }],
+  [/30008|unknown (carrier )?error/i, {
+    short: 'carrier error',
+    why: 'The carrier did not deliver the text and did not say why. It is usually temporary.',
+    fix: 'Press Retry or send it again later. If it fails again, call or email the customer.' }],
+];
+const EXPLAIN_EMAIL = [
+  [/bounce|does not exist|no such user|mailbox (unavailable|not found|full)|invalid (email|address|recipient)|user unknown|undeliverable|\b550\b/i, {
+    short: 'bad email address',
+    why: 'The email address the customer typed does not exist or the mailbox refused it (often a typo, like gmial.com instead of gmail.com).',
+    fix: 'Check the email on the lead. If it looks wrong, text or call the customer and ask for the right one.' }],
+  [/spam|blocked|blacklist|reputation|rejected/i, {
+    short: 'blocked by the mail server',
+    why: "The customer's mail server refused the email (spam filter or sender reputation). The address may be fine.",
+    fix: 'Text or call the customer, or ask them to check their spam folder.' }],
+];
+export function explainSend(text, kind = 'sms') {
+  const t = String(text || '');
+  // greške naloga/ključa nisu greške broja ("Invalid API key", "invalid token", krediti): za njih ostaje fixFor
+  if (/api key|token|jwt|unauthori|credential|credits|subscription|scope|location ?id|0200402|0201402|0202402/i.test(t)) return null;
+  for (const [re, ex] of kind === 'email' ? EXPLAIN_EMAIL : EXPLAIN) if (re.test(t)) return ex;
+  return null;
+}
+// Razlog za karticu: objašnjenje + doslovan tekst greške (da se vidi izvor). null kad obrazac nije poznat.
+export function explainReason(kind, raw) {
+  const err = String(raw || '').replace(/^(Text|Email): /, '').trim();
+  const ex = explainSend(err, kind);
+  if (!ex) return null;
+  return { ...ex, why: `${ex.why}${err ? ` ${kind === 'email' ? 'Email' : 'Text'} error: "${err.replace(/\.$/, '')}".` : ''}` };
+}
+
 // Jedan red "How to fix" po vrsti greške; ulaz je tekst greške (Quo/GHL/naš) i vrsta.
 export function fixFor(kind, text = '') {
   const t = String(text || '');
@@ -149,13 +209,15 @@ export function fixFor(kind, text = '') {
   if (kind === 'quo') return 'Check Quo (Settings → Trust Center and Billing), then press Retry.';
   return 'Press Retry. If it fails again, message the customer yourself.';
 }
-export const NOACK_REASON = 'GoHighLevel did not report that the workflow ran.';
+export const NOACK_REASON = 'GoHighLevel did not report that the workflow ran. We added the tag to the customer in GoHighLevel, but its workflow never reported back, so we cannot tell whether the customer got the message. Usually the workflow did not start (not published, a different name, or Allow re-entry is off and this customer already went through it once), or it ran but has no JewelryLead webhook step at the end.';
 export const noAckFix = (tag) => `Check that a workflow named exactly "${tag}" is published, has Allow re-entry on, and has the JewelryLead webhook step.`;
 export const noAckText = (tag) => `${NOACK_REASON} ${noAckFix(tag)}`;
 // Kratak razlog za rečenicu u obavještenju ("Text to Ava was not delivered: landline").
 export function shortWhy(code, text = '') {
   const m = { '30003': 'phone unreachable', '30005': 'unknown number', '30006': 'landline', '30007': 'blocked as spam', '30008': 'carrier error', '21610': 'customer unsubscribed' };
   if (m[String(code)]) return m[String(code)];
+  const ex = explainSend(text);   // 4.12.2026: i GHL greške ("invalid number", "landline"...) dobijaju kratak razlog
+  if (ex) return ex.short;
   const t = String(text || '').replace(/^(Text|Email): /, '').replace(/\.$/, '').trim();
   return t.length > 90 ? `${t.slice(0, 87)}...` : t;
 }

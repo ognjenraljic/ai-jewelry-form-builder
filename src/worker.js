@@ -22,7 +22,7 @@ import { ghlPublic, sealGhlToken, openGhlToken, validLocationId, validPit, ghlPi
   ghlCalendars, ghlFreeSlots, ghlBookAppointment, ghlCancelAppointment, ghlAddNote, ghlEnsureContact, ghlSetAddress, ghlSendSms, hookPayload,
   ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret } from './ghl.js';
 import { sendTime, localHour, EVENTS, DEFAULT_OFF, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, trackingUrl, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
-import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
+import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, explainReason, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
 import { QUO_BASE, sealQuoKey, openQuoKey, quoNumbers, quoSend, quoCreateWebhook, quoDeleteWebhook, toE164, isUsNumber, maskPhone, STOP_WORDS, START_WORDS, verifyQuoSignature } from './quo.js';
 import { KINDS, KIND_LABEL, TIMEZONES, bookingSettings, cleanBooking, kindsOn, nativeSlots, ghlSlotsToDays, zonedToUtc, zonedYmd, addDays, whenText, icsFor, cleanFulfillment, fulfillmentText, depositLink } from './booking.js';
 import { offerTimeline, offerSettings, metalMoved } from './offer.js';
@@ -2648,6 +2648,9 @@ function rowHealth(r, dl, now, quoReady = false) {
   const bad = badOf(dl);
   if (r.status === 'failed') {
     const reason = r.error || (bad.length ? ghlBadReason(dl) : 'The message did not go out.');
+    // 4.12.2026: šta greška znači i zašto nije stiglo, običnim riječima (samo za tekst kupcu, ne za grešku taga u GHL-u)
+    const ex = quo ? explainReason('sms', bad.includes('sms') ? dl.sms.error || r.error : r.error) : null;
+    if (ex) return { kind: 'failed', key: 'failed', text: `Text failed: ${ex.short}`, short: ex.short, reason: ex.why, fix: ex.fix || fixFor('carrier', reason) };
     return { kind: 'failed', key: 'failed', text: quo && bad.includes('sms') ? 'Text failed' : 'Failed', reason, fix: fixFor(bad.length ? 'carrier' : 'failed', reason) };
   }
   if (r.status !== 'sent') return null;
@@ -2655,7 +2658,18 @@ function rowHealth(r, dl, now, quoReady = false) {
     const reason = ghlBadReason(dl);
     // GHL nema broj za SMS: kad je Quo spreman, rješenje je dugme "Send text via Quo"; inače stari tekst (switch to Quo ili kupi broj).
     const fix = noNumberSms(dl) && quoReady ? FIX_QUO_RESEND : fixFor(bad.includes('sms') ? 'ghl_sms' : 'ghl_email', reason);
-    return { kind: 'ghl_bad', key: 'failed', text: ghlBadText(dl), reason, fix };
+    if (!noNumberSms(dl)) {
+      const exs = bad.map((k) => [k, explainReason(k, dl[k].error)]).filter(([, e]) => e);
+      if (exs.length) {
+        const shorts = exs.map(([k, e]) => `${k === 'sms' ? 'text' : 'email'}, ${e.short}`);
+        const text = exs.length === bad.length && exs.length === 1 ? `${exs[0][0] === 'sms' ? 'Text' : 'Email'} not delivered: ${exs[0][1].short}` : `Not delivered: ${shorts.join(' · ')}`;
+        const rest = bad.filter((k) => !exs.some(([x]) => x === k)).map((k) => ghlBadReason({ [k]: dl[k] })).join(' ');
+        return { kind: 'ghl_bad', key: 'failed', text, short: exs[0][1].short, reason: [...exs.map(([, e]) => e.why), rest].filter(Boolean).join(' '), fix: bad.length === 2 ? 'Neither the text nor the email reached the customer. Call them, and check the phone number and email on the lead.' : exs.map(([, e]) => e.fix).filter(Boolean).join(' ') || fix };
+      }
+    }
+    // nepoznata greška sa tekstom: ne nagađati "nema broja" (to važi samo kad GHL ne kaže ništa)
+    const odd = bad.includes('sms') && !noNumberSms(dl) && String(dl.sms.error || '').trim();
+    return { kind: 'ghl_bad', key: 'failed', text: ghlBadText(dl), reason, fix: odd ? 'Call or email the customer. If many texts fail like this, check the sending number in GoHighLevel (Settings → Phone Numbers).' : fix };
   }
   if (!quo && !r.acked_at && now - r.at > NOACK_MS) return { kind: 'noack', key: 'noack', text: 'No confirmation from GHL', reason: NOACK_REASON, fix: noAckFix(r.tag || '') };
   return null;
@@ -2764,7 +2778,7 @@ async function attentionOf(env, client, d, now) {
     const canResend = !resendBlock(r, dl, { quoReady, phone: r.phone, consent: parseJson(r.consent), optedOut: opt.has(toE164(r.phone)) });
     items.push({
       id: r.id, kind: h.kind, rowId: r.id, name: r.name || '', email: r.email || '', ref: leadRef(r.lead_no), step: STEP_INFO[r.ev]?.name || r.ev, ev: r.ev,
-      channel: r.channel === 'quo' ? 'quo' : 'ghl', at: r.at, title: h.kind === 'failed' && !badOf(dl).length ? (r.channel === 'quo' ? 'Text not sent' : 'Could not send to GHL') : h.text, reason: h.reason, fix: h.fix, canRetry: canRetryRow(r, dl), canResend,
+      channel: r.channel === 'quo' ? 'quo' : 'ghl', at: r.at, title: h.kind === 'failed' && !badOf(dl).length ? (r.channel === 'quo' ? (h.short ? `Text not sent: ${h.short}` : 'Text not sent') : 'Could not send to GHL') : h.text, reason: h.reason, fix: h.fix, canRetry: canRetryRow(r, dl), canResend,
     });
   }
   const ghlOn = g.enabled === true && !!g.token && !!g.locationId;
