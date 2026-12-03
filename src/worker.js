@@ -5335,14 +5335,31 @@ async function ghlAck(env, client, pl, note) {
   const acks = { ...(parseJson(client.data).ghl?.acks || {}), [tag]: now };
   await env.DB.prepare(`UPDATE clients SET data = json_set(COALESCE(data, '{}'), '$.ghl.acks', json(?)) WHERE id = ?`).bind(JSON.stringify(acks), client.id).run();
   // Kupac se nalazi po kontaktu (na leadu ili na terminu, jer lead dobije contactId tek kad završi prvo slanje u GHL) ili po mejlu.
-  let lead = pl.contactId ? await env.DB.prepare(`SELECT l.id FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND json_extract(l.ghl, '$.contactId') = ? ORDER BY l.created_at DESC LIMIT 1`).bind(client.id, pl.contactId).first() : null;
-  if (!lead && pl.contactId) lead = await env.DB.prepare(`SELECT lead_id AS id FROM appointments WHERE client_id = ? AND lead_id IS NOT NULL AND json_extract(ghl, '$.contactId') = ? ORDER BY created_at DESC LIMIT 1`).bind(client.id, pl.contactId).first();
-  if (!lead && pl.email) lead = await env.DB.prepare(`SELECT l.id FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND lower(l.email) = ? ORDER BY l.created_at DESC LIMIT 1`).bind(client.id, pl.email).first();
-  if (lead) {
-    await env.DB.prepare(`UPDATE ghl_events SET acked_at = ? WHERE id = (SELECT id FROM ghl_events WHERE client_id = ? AND tag = ? AND lead_id = ? AND at > ? AND acked_at IS NULL AND COALESCE(channel, 'ghl') != 'quo' ORDER BY at DESC LIMIT 1)`)
-      .bind(now, client.id, tag, lead.id, now - 3 * 864e5).run();
+  // 4.12.2026: SVI upiti tog kupca, ne samo najnoviji. Kupac sa dva upita (Braylon, dva "Hold ended" 2.12.) je dobijao potvrdu
+  // na pogrešan upit, pa je pravi red zauvijek ostajao "No confirmation from GHL".
+  const ids = new Set();
+  const addIds = async (sql, v) => { for (const x of (await env.DB.prepare(sql).bind(client.id, v).all()).results || []) if (x.id) ids.add(x.id); };
+  if (pl.contactId) {
+    await addIds(`SELECT l.id FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND json_extract(l.ghl, '$.contactId') = ?`, pl.contactId);
+    await addIds(`SELECT lead_id AS id FROM appointments WHERE client_id = ? AND lead_id IS NOT NULL AND json_extract(ghl, '$.contactId') = ?`, pl.contactId);
   }
-  await note({ matched: !!lead, ack: tag });
+  if (pl.email) await addIds(`SELECT l.id FROM leads l JOIN forms f ON f.id = l.form_id WHERE f.client_id = ? AND lower(l.email) = ?`, pl.email);
+  const open = `client_id = ? AND tag = ? AND at > ? AND acked_at IS NULL AND COALESCE(channel, 'ghl') != 'quo'`;
+  let how = null;
+  if (ids.size) {
+    const r = await env.DB.prepare(`UPDATE ghl_events SET acked_at = ? WHERE id = (SELECT id FROM ghl_events WHERE ${open} AND lead_id IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT 1)`)
+      .bind(now, client.id, tag, now - 3 * 864e5, JSON.stringify([...ids])).run();
+    if (r.meta?.changes) how = 'customer';
+  }
+  // Kupac nije nađen (drugi kontakt u GHL-u, promijenjen mejl): ako je u zadnjih 30 min tačno jedno nepotvrđeno slanje tog taga, to je ono.
+  if (!how) {
+    const recent = (await env.DB.prepare(`SELECT id FROM ghl_events WHERE ${open} LIMIT 2`).bind(client.id, tag, now - 30 * 60_000).all()).results || [];
+    if (recent.length === 1) {
+      await env.DB.prepare('UPDATE ghl_events SET acked_at = ? WHERE id = ? AND acked_at IS NULL').bind(now, recent[0].id).run();
+      how = 'only-recent';
+    }
+  }
+  await note({ matched: !!how, ack: tag, how, leads: ids.size });
   return json({ ok: true, ack: true });
 }
 
