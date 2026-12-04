@@ -18,6 +18,7 @@ export function initMetals(ctx) {
   C.app.addEventListener('click', onClick);
   C.app.addEventListener('input', onInput);
   C.app.addEventListener('change', onChange);
+  C.app.addEventListener('keydown', onKey);
   C.app.addEventListener('pointermove', onMove);
   C.app.addEventListener('pointerleave', hideHover, true);
   let rz = 0;
@@ -44,7 +45,28 @@ async function load(quiet = false) {
   M.loading = false;
   if (C.P.tab === 'metals') C.rerender();
 }
-const ndraftOf = (cfg) => ({ sms: (cfg.notify?.sms || []).map(fmtUs).join(', '), ghl: cfg.notify?.ghl !== false });
+const ndraftOf = (cfg) => ({ sms: [...(cfg.notify?.sms || [])], ghl: cfg.notify?.ghl !== false, entry: '', err: '' });
+// US broj u E.164 ili null (isto pravilo kao na serveru, usE164 u src/metals.js).
+function usE164(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '1') d = d.slice(1);
+  return /^[2-9]\d{2}[2-9]\d{6}$/.test(d) ? `+1${d}` : null;
+}
+const MAX_NUMS = 5;
+// Dodaje brojeve iz upisa (jedan ili više, odvojeni zarezom / novim redom). Vraća false i postavlja grešku ako nešto ne valja.
+function addNumbers(text) {
+  const n = M.nd;
+  const parts = String(text || '').split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+  for (const p of parts) {
+    const e = usE164(p);
+    if (!e) { n.err = `"${p.slice(0, 30)}" is not a US phone number. Use 10 digits, for example 720 500 6398.`; return false; }
+    if (n.sms.includes(e)) continue;
+    if (n.sms.length >= MAX_NUMS) { n.err = `Up to ${MAX_NUMS} numbers.`; return false; }
+    n.sms.push(e);
+  }
+  n.entry = ''; n.err = '';
+  return true;
+}
 const fmtUs = (e) => (/^\+1\d{10}$/.test(String(e || '')) ? String(e).replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3') : String(e || ''));
 async function loadSettings() {
   try {
@@ -226,16 +248,19 @@ function sentCell(list) {
 // Brojevi tima za SMS (preko Quo broja radnje) i LeadConnector aplikacija (GHL workflow na tag jl metal alert).
 function teamView(ro) {
   const { esc } = C;
-  const n = M.nd || { sms: '', ghl: true };
+  const n = M.nd || { sms: [], ghl: true, entry: '', err: '' };
   const cfg = M.cfg;
   const quo = cfg.quo || {};
   const ghl = cfg.ghl || {};
-  const has = !!n.sms.trim();
+  const own = quo.ready && quo.from ? usE164(quo.from) : null;
+  const pills = n.sms.map((e) => `<span class="mm-phone ${e === own ? 'own' : ''}">${esc(fmtUs(e))}${e === own ? '<small>Quo number</small>' : ''}${ro ? '' : `<button type="button" data-mm="rmnum" data-n="${esc(e)}" aria-label="Remove ${esc(fmtUs(e))}">×</button>`}</span>`).join('');
   const tests = (cfg.sends || []).filter((y) => y.channel.endsWith('-test'));
   const lastTest = tests.length ? tests.filter((y) => y.at === tests[0].at) : [];
   return `<div class="mm-field mm-team"><span class="mm-lab">Also text these numbers</span>
-    <input class="in" type="text" inputmode="tel" data-mm-sms placeholder="(720) 500-6398, (720) 422-1911" value="${esc(n.sms)}" ${ro ? 'readonly' : ''} aria-label="Phone numbers for metal alerts" />
-    <small class="mm-help">Your team, not customers. Up to 5 US numbers, separated by commas. ${quo.ready ? `Sent from your Quo number${quo.from ? ` ${esc(fmtUs(quo.from))}` : ''}.` : '<b class="mm-warn">Quo is not connected, so texts cannot go out yet.</b> <button type="button" class="mm-link" data-tab="workflows">Connect it in Workflows</button>'}</small>
+    <div class="mm-phones ${n.err ? 'bad' : ''}">${pills}${ro || n.sms.length >= MAX_NUMS ? '' : `<input type="text" inputmode="tel" data-mm-sms placeholder="${n.sms.length ? 'Add another number' : '(720) 500-6398'}" value="${esc(n.entry)}" aria-label="Add a phone number for metal alerts" />${n.entry.trim() ? '<button type="button" class="btn small" data-mm="addnum">Add</button>' : ''}`}${ro && !n.sms.length ? '<span class="mm-help">No numbers yet.</span>' : ''}</div>
+    ${n.err ? `<small class="mm-warn" role="alert">${esc(n.err)}</small>` : ''}
+    ${own && n.sms.includes(own) ? `<small class="mm-warn">${esc(fmtUs(own))} is your Quo number, the one these texts come from, and it cannot text itself. Remove it here; that person gets the alert in the LeadConnector app.</small>` : ''}
+    <small class="mm-help">Your team, not customers. Up to ${MAX_NUMS} US numbers; type one and press Enter. ${quo.ready ? `Sent from your Quo number${quo.from ? ` ${esc(fmtUs(quo.from))}` : ''}.` : '<b class="mm-warn">Quo is not connected, so texts cannot go out yet.</b> <button type="button" class="mm-link" data-tab="workflows">Connect it in Workflows</button>'}</small>
     <label class="mm-chk"><input type="checkbox" data-mm-ghl ${n.ghl ? 'checked' : ''} ${ro || !ghl.connected ? 'disabled' : ''} /><span>Notify the LeadConnector app${ghl.connected ? '' : ' (connect GoHighLevel first)'}</span></label>
     ${ghl.connected && n.ghl ? `<small class="mm-help">We add the tag <code>${esc(ghl.tag)}</code> to the contact "Metal price alerts (JewelryLead)" with the message in <code>{{${esc(ghl.field)}}}</code>. A GoHighLevel workflow on that tag sends the in-app notification.</small>` : ''}
     ${ro ? '' : `<div class="mm-test"><button type="button" class="btn small" data-mm="test" ${M.testing || M.dirty || !(cfg.notify?.sms?.length || (cfg.notify?.ghl && ghl.connected)) ? 'disabled' : ''}>${M.testing ? 'Sending…' : 'Send a test'}</button>${lastTest.length ? `<span class="mm-help">Last test ${esc(new Date(lastTest[0].at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}: ${sentCell(lastTest)}</span>` : M.dirty ? '<span class="mm-help">Save first, then send a test.</span>' : ''}</div>`}
@@ -299,13 +324,30 @@ function onClick(e) {
   else if (a === 'met') { M.draft.metals[t.dataset.m] = !M.draft.metals[t.dataset.m]; dirty(true); }
   else if (a === 'save') save();
   else if (a === 'test') test();
+  else if (a === 'rmnum') { M.nd.sms = M.nd.sms.filter((x) => x !== t.dataset.n); M.nd.err = ''; dirty(true); focusEntry(); }
+  else if (a === 'addnum') { addNumbers(M.nd.entry); dirty(true); focusEntry(); }
+}
+function focusEntry() { C.app.querySelector('[data-mm-sms]')?.focus(); }
+// Enter ili zarez dodaje broj kao pilulu; Backspace u praznom polju briše zadnju.
+function onKey(e) {
+  if (C.P.tab !== 'metals' || !e.target.hasAttribute?.('data-mm-sms')) return;
+  if (e.key === 'Enter' || e.key === ',') {
+    e.preventDefault();
+    if (M.nd.entry.trim()) { addNumbers(M.nd.entry); dirty(true); focusEntry(); }
+  } else if (e.key === 'Backspace' && !e.target.value && M.nd.sms.length) {
+    M.nd.sms.pop(); M.nd.err = ''; dirty(true); focusEntry();
+  }
 }
 function dirty(rerender) { M.dirty = true; M.msg = ''; if (rerender) C.rerender(); }
 function onInput(e) {
   if (C.P.tab !== 'metals') return;
   const t = e.target;
   if (t.hasAttribute?.('data-mm-sms')) {
-    M.nd.sms = t.value; M.dirty = true; M.msg = '';
+    // Zalijepljeno više brojeva odjednom: odmah u pilule.
+    if (/[,;\n]/.test(t.value)) { addNumbers(t.value) || (M.nd.entry = t.value); dirty(true); focusEntry(); return; }
+    const had = !!M.nd.entry.trim();
+    M.nd.entry = t.value; M.dirty = true; M.msg = '';
+    if (had !== !!t.value.trim()) { C.rerender(); focusEntry(); const el = C.app.querySelector('[data-mm-sms]'); if (el) el.setSelectionRange(el.value.length, el.value.length); return; }
     const b = C.app.querySelector('[data-mm="save"]'); if (b) b.disabled = false;
     const m = C.app.querySelector('[data-mm-msg]'); if (m) m.textContent = 'Unsaved changes.';
     const tb = C.app.querySelector('[data-mm="test"]'); if (tb) tb.disabled = true;
@@ -331,9 +373,11 @@ function onChange(e) {
 function markApply() { const b = C.app.querySelector('[data-mm="apply"]'); if (b) b.disabled = !(M.from && M.to); }
 async function save() {
   if (M.saving || !M.dirty) return;
+  // Upisan a nedodat broj ide u listu prije čuvanja; ako ne valja, ne čuvamo.
+  if (M.nd?.entry.trim() && !addNumbers(M.nd.entry)) { C.rerender(); return; }
   M.saving = true; C.rerender();
   try {
-    M.cfg = await C.api('/api/portal/metals/settings', { method: 'PUT', body: JSON.stringify({ alerts: M.draft, notify: M.nd }), json: true });
+    M.cfg = await C.api('/api/portal/metals/settings', { method: 'PUT', body: JSON.stringify({ alerts: M.draft, notify: { sms: M.nd.sms, ghl: M.nd.ghl } }), json: true });
     M.draft = JSON.parse(JSON.stringify(M.cfg.settings.alerts));
     M.nd = ndraftOf(M.cfg);
     M.dirty = false;
