@@ -21,5 +21,12 @@ export function conditionMet(c, a) {
   if (Array.isArray(c.not)) return !c.not.includes(v);
   return true;
 }
-export const conditionsMet = (field, a) => conditionMet(field.showIf, a) && (Array.isArray(field.andIf) ? field.andIf : []).every((c) => conditionMet(c, a));
+// Dental gold (District 4.12.2026, Ricky: "no ice and no engravings on dental gold"): pitanja o ledu (kamen, koliko iced,
+// ugradnja, čistoća, boja kamena) i o natpisu (tekst, stil slova) se ne prikazuju, bez obzira na uslove u formi.
+// Važi i za formu i za server (odgovori skrivenih pitanja se brišu, pa ih ni cijena ni AI ne vide).
+export const isDentalGold = (a) => /dental/i.test(String(a?.metal || ''));
+const ICE_FIELD = /(^|_)(stones?|coverage|clarity|stone_setting|stone_color|setting_style|ice|iced)$/;
+const ENGRAVING_FIELD = /(^|_)(inscription|engraving|font)$/;
+export const dentalHides = (field) => ICE_FIELD.test(String(field?.id || '')) || ENGRAVING_FIELD.test(String(field?.id || '')) || field?.lettering === true;
+export const conditionsMet = (field, a) => !(isDentalGold(a) && dentalHides(field)) && conditionMet(field.showIf, a) && (Array.isArray(field.andIf) ? field.andIf : []).every((c) => conditionMet(c, a));
 export const conditionsOf = (field) => [field.showIf, ...(Array.isArray(field.andIf) ? field.andIf : [])].filter(Boolean);

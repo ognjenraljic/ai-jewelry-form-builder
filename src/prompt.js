@@ -256,7 +256,7 @@ export function filmDescription(form, a) {
     parts.push(clean(choiceNote(cut, o) || label(cut), 160));
   }
   const text = clean(a.inscription, 24);
-  if (text) parts.push(`with the letters "${text}"`);
+  if (text) parts.push(notIced ? `with the letters "${text}" in plain polished metal, no stones` : `with the letters "${text}"`);
   return parts.filter(Boolean).join(', ');
 }
 
@@ -374,6 +374,8 @@ export function buildPrompt(form, answers, { refs = [], style = null, cinematic 
   if (text) {
     const letters = text.split('').join(' ');
     lines.push(`The piece includes the text "${text}" as part of the design, spelled exactly letter by letter: ${letters}. No other text anywhere.${fontLine ? ` ${fontLine}` : ''}`);
+    // Natpis bez leda (District 4.12.2026: graviranje je izlazilo iced iako je izabrano None): slova su čist metal.
+    if (notIced) lines.push(`The letters of "${text}" are plain polished metal, engraved into or raised from the surface: no stones, no pave and no diamonds in or around the letters.`);
     if (placeholder && placeholder.toLowerCase() !== text.toLowerCase()) lines.push(`This style is normally shown with the sample word "${placeholder}". That word is only a placeholder: the piece must read "${text}" and the word "${placeholder}" must not appear anywhere.`);
   } else {
     if (fontLine) lines.push(`${fontLine} Use it for any letters in the design.`);
@@ -415,10 +417,13 @@ export function buildPrompt(form, answers, { refs = [], style = null, cinematic 
     if (kind === 'style') {
       lines.push(g?.lines ?
         `${n} is a SURFACE DESIGN reference only. Borrow its stone setting, decorative motif and finish for the selected caps. ` +
-          'Do not copy its arch, number of teeth, side caps, backing, connectors, wings, silhouette or overall width. The selected tooth map determines the only physical caps to generate. Apply the chosen metal and stones instead of copying the reference materials.' :
+          'Do not copy its arch, number of teeth, side caps, backing, connectors, wings, silhouette or overall width. The selected tooth map determines the only physical caps to generate. Apply the chosen metal and stones instead of copying the reference materials.' +
+          (notIced ? ' This grill is NOT iced: take only the motif and finish, not any stones or pave from the reference.' : '') :
         `${n} shows the required SHAPE and construction for this style. Match its silhouette, proportions and number of elements closely. ` +
           'It is a plain neutral reference: ignore its metal color, its background and any letters on it, and apply the metal, stones and text described here instead.' +
-          (text ? ` Any word or letters visible in it are a placeholder: replace them with "${text}".` : placeholder ? ` The word "${placeholder}" in it is a placeholder, not the text to write.` : '')
+          (text ? ` Any word or letters visible in it are a placeholder: replace them with "${text}".` : placeholder ? ` The word "${placeholder}" in it is a placeholder, not the text to write.` : '') +
+          // Bez leda (District 4.12.2026): referenca stila je često iced, a model je kamenje prepisivao i na slova.
+          (notIced ? ' This piece is NOT iced: any stones, pave or diamonds in the reference are not copied; every surface, letters included, is plain polished metal.' : '')
       );
     } else if (kind === 'teethmap') {
       lines.push(

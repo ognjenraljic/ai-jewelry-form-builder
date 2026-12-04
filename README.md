@@ -312,6 +312,11 @@ Ognjen: "checkbox da bude po A2P". Ranije je jedan OBAVEZAN checkbox tražio pri
 
 - District's diamond chart (retail price per stone and setting labor by size, 1.0 to 10.0 mm), chart rules and the moissanite watch price list are in the calculator; natural and lab diamonds use the chart, natural or lab watches take stones from the chart and setting and labor from the watch list. The Pricing tab is split into sections with a sticky Save bar. The portal assistant answers price questions from these tables. Details `docs/diamond-pricing.md`, checks `scripts/diamond-pricing-check.mjs` and `scripts/pricing-tab-check.mjs`, migration 0043.
 
+## Dental gold: bez leda i bez graviranja (4.12.2026)
+
+- District (Ricky): "no ice and no engravings on dental gold". Pravilo je u `public/step-rules.js` (`conditionsMet`), pa važi u formi i na serveru za svaku radnju: kad je metal dental gold, pitanja o ledu (stones, coverage, clarity, stone_setting, stone_color) i o natpisu (inscription, engraving, font i svako `lettering` pitanje) se ne prikazuju, a njihovi odgovori se brišu prije čuvanja, cijene i AI slike. Cut za grillz ostaje. Cijena (`estimate`) ni za stare leadove ne naplaćuje graviranje na dental gold.
+- Natpis bez leda (bug: graviranje je izlazilo iced iako je izabrano None): AI dobija rečenicu da su slova od poliranog metala bez kamenja, a kod referentne slike stila da se kamenje sa nje ne prepisuje (`src/prompt.js`).
+
 ## Metal movement (26.11.2026)
 
 - Tab u portalu (redizajn 26.11.2026: kartice metala sa sparkline-om, grafik po tačkama bez praznih vikenda, hover sa cijenom i % od početka, Open/High/Low/Range/Change, upozorenja sa prekidačem, napretkom do sljedećeg i tabelom): grafik cijena zlata, srebra i platine (1D, 1W, 1M, 1Y, 5Y, Custom) i upozorenja u Notifications kad se cijena pomakne za izabran procenat (podrazumijevano 5%). Detalji `docs/metal-movement.md`, provjera `scripts/metals-check.mjs`, migracija 0042.

@@ -804,7 +804,8 @@ function withExtras(pricing, spec, res) {
   // Graviranje po slovu (slova i brojevi, bez razmaka i znakova), fiksno bez markupa; ime na privjesku nije graviranje.
   const perLetter = num(pricing?.engraving?.perLetter);
   const text = String(spec.inscription || '').trim();
-  if (res.total != null && perLetter && text) {
+  // Dental gold se ne gravira (District 4.12.2026): stari leadovi sa natpisom ne dobijaju naknadu.
+  if (res.total != null && perLetter && text && !isDental(spec.metal)) {
     const namePiece = spec.type === 'pendant' && /script|block|name|letter/i.test(spec.style || '');
     const letters = (text.match(/[\p{L}\p{N}]/gu) || []).length;
     if (namePiece) res.notes = [...(res.notes || []), `"${text}" is the pendant itself, so no engraving fee.`];
