@@ -44,10 +44,12 @@ async function load(quiet = false) {
   M.loading = false;
   if (C.P.tab === 'metals') C.rerender();
 }
+const ndraftOf = (cfg) => ({ sms: (cfg.notify?.sms || []).map(fmtUs).join(', '), ghl: cfg.notify?.ghl !== false });
+const fmtUs = (e) => (/^\+1\d{10}$/.test(String(e || '')) ? String(e).replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3') : String(e || ''));
 async function loadSettings() {
   try {
     M.cfg = await C.api('/api/portal/metals/settings');
-    if (!M.dirty) M.draft = JSON.parse(JSON.stringify(M.cfg.settings.alerts));
+    if (!M.dirty) { M.draft = JSON.parse(JSON.stringify(M.cfg.settings.alerts)); M.nd = ndraftOf(M.cfg); }
   } catch (err) { M.error = err.message; }
 }
 
@@ -210,6 +212,35 @@ export function metalsView() {
       ${alertsView()}
     </section>`;
 }
+// Isporuka po upozorenju: SMS po broju (Delivered / Sent / Failed) i LeadConnector aplikacija.
+const SEND_LABEL = { delivered: 'Delivered', sent: 'Sent', failed: 'Failed', skipped: 'Not sent' };
+function sentCell(list) {
+  const { esc } = C;
+  if (!list.length) return '<span class="mm-sent none">Not sent</span>';
+  return `<span class="mm-sent">${list.map((y) => {
+    const name = y.channel.startsWith('ghl') ? 'LeadConnector' : (y.label || 'Text');
+    const bad = y.status === 'failed' || y.status === 'skipped';
+    return `<span class="mm-sp ${bad ? 'bad' : y.status === 'delivered' ? 'good' : ''}" ${y.error ? `data-tip="${esc(y.error)}" tabindex="0"` : ''}>${esc(name)} · ${SEND_LABEL[y.status] || esc(y.status)}</span>`;
+  }).join('')}</span>`;
+}
+// Brojevi tima za SMS (preko Quo broja radnje) i LeadConnector aplikacija (GHL workflow na tag jl metal alert).
+function teamView(ro) {
+  const { esc } = C;
+  const n = M.nd || { sms: '', ghl: true };
+  const cfg = M.cfg;
+  const quo = cfg.quo || {};
+  const ghl = cfg.ghl || {};
+  const has = !!n.sms.trim();
+  const tests = (cfg.sends || []).filter((y) => y.channel.endsWith('-test'));
+  const lastTest = tests.length ? tests.filter((y) => y.at === tests[0].at) : [];
+  return `<div class="mm-field mm-team"><span class="mm-lab">Also text these numbers</span>
+    <input class="in" type="text" inputmode="tel" data-mm-sms placeholder="(720) 500-6398, (720) 422-1911" value="${esc(n.sms)}" ${ro ? 'readonly' : ''} aria-label="Phone numbers for metal alerts" />
+    <small class="mm-help">Your team, not customers. Up to 5 US numbers, separated by commas. ${quo.ready ? `Sent from your Quo number${quo.from ? ` ${esc(fmtUs(quo.from))}` : ''}.` : '<b class="mm-warn">Quo is not connected, so texts cannot go out yet.</b> <button type="button" class="mm-link" data-tab="workflows">Connect it in Workflows</button>'}</small>
+    <label class="mm-chk"><input type="checkbox" data-mm-ghl ${n.ghl ? 'checked' : ''} ${ro || !ghl.connected ? 'disabled' : ''} /><span>Notify the LeadConnector app${ghl.connected ? '' : ' (connect GoHighLevel first)'}</span></label>
+    ${ghl.connected && n.ghl ? `<small class="mm-help">We add the tag <code>${esc(ghl.tag)}</code> to the contact "Metal price alerts (JewelryLead)" with the message in <code>{{${esc(ghl.field)}}}</code>. A GoHighLevel workflow on that tag sends the in-app notification.</small>` : ''}
+    ${ro ? '' : `<div class="mm-test"><button type="button" class="btn small" data-mm="test" ${M.testing || M.dirty || !(cfg.notify?.sms?.length || (cfg.notify?.ghl && ghl.connected)) ? 'disabled' : ''}>${M.testing ? 'Sending…' : 'Send a test'}</button>${lastTest.length ? `<span class="mm-help">Last test ${esc(new Date(lastTest[0].at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}: ${sentCell(lastTest)}</span>` : M.dirty ? '<span class="mm-help">Save first, then send a test.</span>' : ''}</div>`}
+  </div>`;
+}
 function alertsView() {
   const { esc } = C;
   if (!M.cfg || !M.draft) return '';
@@ -226,9 +257,10 @@ function alertsView() {
     const w = Math.min(100, (Math.abs(ch) / saved.alerts.threshold) * 100);
     return `<div class="mm-prog"><span class="mm-sym sm m-${k}">${sym}</span><div class="mm-prog-b"><div class="mm-prog-t"><b>${label}</b><span><em style="color:${dir(ch)}">${pct(ch)}</em> of ±${saved.alerts.threshold}% · from ${money(saved.base[k])}</span></div><div class="mm-track"><i style="width:${w.toFixed(0)}%;background:${dir(ch)}"></i></div></div></div>`;
   }).join('');
+  const sends = M.cfg.sends || [];
   const rows = (M.cfg.alerts || []).map((x) => {
     const m = METALS.find(([k]) => k === x.metal) || [x.metal, x.metal, '?'];
-    return `<tr><td><span class="mm-sym sm m-${esc(m[0])}">${m[2]}</span>${esc(m[1])}</td><td>${badge(x.pct)}</td><td>${money(x.from)} → ${money(x.to)}<small>${unitShort()}</small></td><td>${esc(new Date(x.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td></tr>`;
+    return `<tr><td><span class="mm-sym sm m-${esc(m[0])}">${m[2]}</span>${esc(m[1])}</td><td>${badge(x.pct)}</td><td>${money(x.from)} → ${money(x.to)}<small>${unitShort()}</small></td><td>${esc(new Date(x.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td><td class="mm-sent-td">${sentCell(sends.filter((y) => y.at === x.at))}</td></tr>`;
   }).join('');
   return `<section class="mm-alerts" data-mm-alerts>
     <div class="mm-al-head"><div><h3>Price alerts</h3><p>Get a notification when a metal moves by your chosen percentage. Prices are checked every 5 minutes; after an alert, that price becomes the new starting point.</p></div>
@@ -240,11 +272,12 @@ function alertsView() {
             <label class="mm-thin ${isQuick ? '' : 'on'}"><span>Custom</span><input class="in" type="number" data-no-count data-mm-th min="0.5" max="50" step="0.5" value="${esc(a.threshold)}" ${ro ? 'readonly' : ''} /><span>%</span></label></div></div>
         <div class="mm-field"><span class="mm-lab">Watch</span>
           <div class="mm-mets">${METALS.map(([k, l, sym]) => `<button type="button" class="mm-met ${a.metals[k] ? 'on' : ''}" data-mm="met" data-m="${k}" aria-pressed="${!!a.metals[k]}" ${ro ? 'disabled' : ''}><span class="mm-sym sm m-${k}">${sym}</span>${l}<i class="mm-check" aria-hidden="true"></i></button>`).join('')}</div></div>
+        ${teamView(ro)}
         ${ro ? '<p class="hint">Admin view is read-only.</p>' : `<div class="mm-save"><button type="button" class="btn gold" data-mm="save" ${M.dirty && !M.saving ? '' : 'disabled'}>${M.saving ? 'Saving…' : 'Save alerts'}</button><span class="psaved" data-mm-msg role="status">${M.dirty ? 'Unsaved changes.' : esc(M.msg)}</span></div>`}
       </div>
       <div class="mm-al-prog"><span class="mm-lab">Progress to the next alert</span>${prog}</div>
     </div>
-    <div class="mm-al-recent"><span class="mm-lab">Recent alerts</span>${rows ? `<div class="mm-table-wrap"><table class="mm-table"><thead><tr><th>Metal</th><th>Move</th><th>Price</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="mm-none">No alerts yet. They also show in Notifications, with a number on the tab.</p>'}</div>
+    <div class="mm-al-recent"><span class="mm-lab">Recent alerts</span>${rows ? `<div class="mm-table-wrap"><table class="mm-table"><thead><tr><th>Metal</th><th>Move</th><th>Price</th><th>When</th><th>Sent to team</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="mm-none">No alerts yet. They also show in Notifications, with a number on the tab.</p>'}</div>
   </section>`;
 }
 
@@ -265,11 +298,19 @@ function onClick(e) {
   else if (a === 'th') { M.draft.threshold = Number(t.dataset.v); dirty(true); }
   else if (a === 'met') { M.draft.metals[t.dataset.m] = !M.draft.metals[t.dataset.m]; dirty(true); }
   else if (a === 'save') save();
+  else if (a === 'test') test();
 }
 function dirty(rerender) { M.dirty = true; M.msg = ''; if (rerender) C.rerender(); }
 function onInput(e) {
   if (C.P.tab !== 'metals') return;
   const t = e.target;
+  if (t.hasAttribute?.('data-mm-sms')) {
+    M.nd.sms = t.value; M.dirty = true; M.msg = '';
+    const b = C.app.querySelector('[data-mm="save"]'); if (b) b.disabled = false;
+    const m = C.app.querySelector('[data-mm-msg]'); if (m) m.textContent = 'Unsaved changes.';
+    const tb = C.app.querySelector('[data-mm="test"]'); if (tb) tb.disabled = true;
+    return;
+  }
   if (!t.hasAttribute?.('data-mm-th')) return;
   const v = Number(t.value);
   if (!(v >= 0.5 && v <= 50)) return;
@@ -285,17 +326,29 @@ function onChange(e) {
   if (t.hasAttribute?.('data-mm-from')) { M.from = t.value; markApply(); }
   else if (t.hasAttribute?.('data-mm-to')) { M.to = t.value; markApply(); }
   else if (t.hasAttribute?.('data-mm-on')) { M.draft.on = t.checked; dirty(true); }
+  else if (t.hasAttribute?.('data-mm-ghl')) { M.nd.ghl = t.checked; dirty(true); }
 }
 function markApply() { const b = C.app.querySelector('[data-mm="apply"]'); if (b) b.disabled = !(M.from && M.to); }
 async function save() {
   if (M.saving || !M.dirty) return;
   M.saving = true; C.rerender();
   try {
-    M.cfg = await C.api('/api/portal/metals/settings', { method: 'PUT', body: JSON.stringify({ alerts: M.draft }), json: true });
+    M.cfg = await C.api('/api/portal/metals/settings', { method: 'PUT', body: JSON.stringify({ alerts: M.draft, notify: M.nd }), json: true });
     M.draft = JSON.parse(JSON.stringify(M.cfg.settings.alerts));
+    M.nd = ndraftOf(M.cfg);
     M.dirty = false;
     M.msg = M.cfg.settings.alerts.on ? `Saved. You will get an alert at every ±${M.cfg.settings.alerts.threshold}% move.` : 'Saved. Alerts are off.';
   } catch (err) { M.msg = err.message || 'Could not save.'; }
   M.saving = false;
+  C.rerender();
+}
+async function test() {
+  if (M.testing) return;
+  M.testing = true; C.rerender();
+  try {
+    M.cfg = await C.api('/api/portal/metals/test', { method: 'POST', body: '{}', json: true });
+    M.msg = M.cfg.failed ? `Test: ${M.cfg.sent} sent, ${M.cfg.failed} not sent. See the reason on each number.` : `Test sent (${M.cfg.sent}).`;
+  } catch (err) { M.msg = err.message || 'Could not send the test.'; }
+  M.testing = false;
   C.rerender();
 }

@@ -151,7 +151,9 @@ export function workflowsView() {
     ${attentionCard(d)}
     ${connectionsCard(d)}
     ${channelCard(d)}
+    <div class="wf-cat"><h3>Customer workflows</h3><p>Texts and emails to each customer, from quote to review.</p></div>
     ${d.flows.map((f) => flowCard(f, d)).join('')}
+    ${d.metalTeam ? `<div class="wf-cat"><h3>Team workflows</h3><p>Alerts for you and your team. Never sent to customers.</p></div>${metalCard(d)}` : ''}
     ${historyCard(d)}
     ${W.sel ? panel(d) : ''}
   </section>`;
@@ -244,6 +246,23 @@ function channelCard(d) {
       </div>
       <p class="wf-help">Used for texts sent through Quo and in the copy buttons for your GoHighLevel workflows.</p>
     </div>
+  </div>`;
+}
+
+// Metal movement: SMS timu i LeadConnector aplikacija (4.12.2026). Podešava se u tabu Metal movement.
+function metalCard(d) {
+  const m = d.metalTeam;
+  if (!m) return '';
+  const quo = d.quo.ready;
+  const steps = [
+    ['Price moves', m.on ? `±${m.threshold}% on gold, silver or platinum` : 'Price alerts are off', m.on ? 'live' : 'off', ICON.bell],
+    ['Text your team', m.numbers.length ? (quo ? m.numbers.join('\n') : 'Connect Quo to send texts') : 'No numbers yet', m.numbers.length && quo && m.on ? 'live' : 'off', ICON.sms],
+    ['LeadConnector app', d.ghl.connected ? (m.ghl ? 'Tag "jl metal alert", in-app notification' : 'Off') : 'GoHighLevel not connected', d.ghl.connected && m.ghl && m.on ? 'live' : 'off', ICON.bell],
+  ];
+  return `<div class="wf-card wf-flow wf-metal">
+    <div class="wf-flow-top"><span class="wf-flow-ic" aria-hidden="true">${ICON.bell}</span><h3>Metal price alerts</h3><span class="wf-sub">${m.on ? `Every ±${C.esc(m.threshold)}% move` : 'Off'}</span>
+      <button type="button" class="btn small" data-tab="metals">Set up in Metal movement</button></div>
+    <div class="wf-metal-steps">${steps.map(([t, s, st, ic]) => `<div class="wf-node is-${st === 'live' ? 'live' : 'off'}"><span class="wf-ic">${ic}</span><span class="wf-nt"><b>${C.esc(t)}</b><small>${C.esc(s)}</small></span></div>`).join('<span class="wf-metal-arrow" aria-hidden="true">→</span>')}</div>
   </div>`;
 }
 

@@ -71,7 +71,7 @@ const c1 = await get(cu);
 const after1 = await charts();
 await get(cu);
 ok(c1.status === 200 && c1.body.metals.gold.points.length > 30 && after1 === before + 3 && (await charts()) === after1, `custom ${day(off)}..${day(off + 60)}: ${c1.body.metals?.gold?.points?.length} tačaka, keš po rasponu`);
-ok((await get('/api/portal/metals?range=custom&from=2026-12-01&to=2026-12-09')).status === 400 && (await get('/api/portal/metals?range=custom&from=2025-05-01')).status === 400 && (await get('/api/portal/metals?range=custom&from=1998-01-01&to=2001-01-01')).status === 400 && (await get('/api/portal/metals?range=nope')).status === 400, 'custom i nepoznat raspon: 400 sa porukom');
+ok((await get('/api/portal/metals?range=custom&from=2099-12-01&to=2099-12-09')).status === 400 && (await get('/api/portal/metals?range=custom&from=2025-05-01')).status === 400 && (await get('/api/portal/metals?range=custom&from=1998-01-01&to=2001-01-01')).status === 400 && (await get('/api/portal/metals?range=nope')).status === 400, 'custom i nepoznat raspon: 400 sa porukom');
 
 // Rezerva: izvor istorije ne radi
 await mock('fail=1');

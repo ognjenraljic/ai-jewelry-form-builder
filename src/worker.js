@@ -11,7 +11,7 @@ import { artList, styleList, metalFamily } from '../public/option-art.js';
 import { teethMapImage } from './teethmap.js';
 import { estimate, leadSpecFrom, quoteBody, dimKey, applyMarket, MARKET_METALS, OZ, middleGround, metalTone, specDiff, chainLine } from '../public/pricing.js';
 import { leadPageHtml, PAGE_ACTIONS, pageFacts } from './leadpage.js';
-import { METALS, THRESHOLDS, rangeParams, metalSeries, metalSettings, cleanMetalSettings, metalSweep, fetchSpot, recentAlerts } from './metals.js';
+import { METALS, THRESHOLDS, rangeParams, metalSeries, metalSettings, cleanMetalSettings, metalSweep, fetchSpot, recentAlerts, METAL_TAG, METAL_FIELD, metalNotify, cleanMetalNotify, metalAlertText, fmtUs } from './metals.js';
 import { cleanAssistant, assistantSettings, assistantSize, bannedHit, RULE_FIELDS, DEFAULT_ASSIST, sampleFacts, pageAnswer, MAX_TOTAL, ASSIST_FIELDS, loadChat, saveChat, overLimit, publicMessages, runChat, tidy, pageSystemPrompt, pageFactsText, pricesOk, PAGE_FALLBACK, pageGreeting, pageSuggestions, portalSystemPrompt, PORTAL_SUGGESTIONS, statsText, pricingText, pricingLookup, MAX_MESSAGE } from './assistant.js';
 import { stripAudio, faststart } from './mp4.js';
 import { mailOn, sendMail, validEmail, emailList } from './mail.js';
@@ -20,7 +20,7 @@ import { sealPortalToken, openPortalToken, activePortalSession } from './portal-
 import { areaOf } from '../public/area-codes.js';
 import { ghlPublic, sealGhlToken, openGhlToken, validLocationId, validPit, ghlPipelines, guessStages, ghlPushLead, ghlPushStatus, ghlPushTags, GHL_STATUSES, GHL_BASE, oppName, ghlRenameOpp, guessOrderStages, ghlUsers, ghlPushOrder, ghlPushOrderStage, ghlReadOrderStage, prodReady, ORDER_KEYS,
   ghlCalendars, ghlFreeSlots, ghlBookAppointment, ghlCancelAppointment, ghlAddNote, ghlEnsureContact, ghlSetAddress, ghlSendSms, hookPayload,
-  ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret } from './ghl.js';
+  ghlEnsureFields, ghlSetFields, ghlFireTag, ghlSetApptStatus, ghlGetAppointment, ghlWorkflows, ghlPhoneNumbers, ghlCalendarMeet, ghlRemoveTags, sealSecret, openSecret, ghlCall } from './ghl.js';
 import { sendTime, localHour, EVENTS, DEFAULT_OFF, FIELDS, autoSettings, inHoldout, offerEvents, apptEvents, reviewEvents, trackingUrl, dueNow, STEP_INFO, FLOWS, DEFAULT_TEMPLATES, STEP_CONTENT, sendWindow, TEMPLATE_VARS, renderTemplate, exampleVars, cleanReviewLink, cleanTemplate } from './automations.js';
 import { NOACK_MS, CHECK_FROM_MS, CHECK_WINDOW_BEFORE, CHECK_WINDOW_AFTER, CHECK_MAX_AGE, carrierReason, quoErrorCode, pickDelivery, ghlConversations, ghlConvMessages, mergeDelivery, parseDelivery, badOf, ghlBadText, ghlBadReason, fixFor, noAckFix, NOACK_REASON, explainReason, shortWhy, noNumberSms, noNumberShort, FIX_QUO_RESEND } from './delivery.js';
 import { QUO_BASE, sealQuoKey, openQuoKey, quoNumbers, quoSend, quoCreateWebhook, quoDeleteWebhook, toE164, isUsNumber, maskPhone, STOP_WORDS, START_WORDS, verifyQuoSignature } from './quo.js';
@@ -113,7 +113,7 @@ export default {
   // Svaku noć: brisanje selfija i proba na osmijehu starijih od 30 dana, i gašenje rendera koji su ostali "u toku".
   // Svakih 5 minuta: slika i video za kupce koji su zatvorili stranicu prije kraja (za outreach iz portala).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(event.cron === '*/5 * * * *' ? Promise.all([catchUp(env), metalSweep(env).catch((e) => console.error('metal sweep', e.message))]) : nightly(env));
+    ctx.waitUntil(event.cron === '*/5 * * * *' ? Promise.all([catchUp(env), metalSweep(env).then((r) => notifyMetalHits(env, r)).catch((e) => console.error('metal sweep', e.message))]) : nightly(env));
   },
 };
 
@@ -150,7 +150,7 @@ async function route(request, env, ctx, url) {
     await healthSweep(env, at);
     return json({ ok: true, at });
   }
-  if (p === '/api/admin/metals/sweep' && request.method === 'POST') return (await isAdmin(request, env)) ? json(await metalSweep(env, Number(url.searchParams.get('at')) || Date.now())) : json({ error: 'Not allowed.' }, 403);
+  if (p === '/api/admin/metals/sweep' && request.method === 'POST') return (await isAdmin(request, env)) ? json(await metalSweep(env, Number(url.searchParams.get('at')) || Date.now()).then(async (r) => ({ ...r, hits: undefined, notified: await notifyMetalHits(env, r) }))) : json({ error: 'Not allowed.' }, 403);
   if (p === '/api/admin/view-as-log' && request.method === 'GET') return viewAsLog(request, env);
   if ((m = p.match(/^\/api\/admin\/clients\/([a-z0-9-]+)\/view-as$/)) && request.method === 'POST') return startViewAs(request, env, m[1]);
   if ((m = p.match(/^\/api\/admin\/clients\/([a-z0-9-]+)\/portal-link$/)) && ['GET', 'POST', 'DELETE'].includes(request.method)) return clientLink(request, env, m[1]);
@@ -1858,8 +1858,25 @@ async function portalApi(request, env, p, secure, ctx) {
   // Metal movement (26.11.2026): grafik cijena metala i podešavanje upozorenja (cron ih piše u Notifications).
   const metalPayload = async (d) => {
     const spot = await getMarket(env).catch(() => ({}));
-    return { settings: metalSettings(d), thresholds: THRESHOLDS, spot: Object.fromEntries(METALS.map((m) => [m.key, spot[`${m.key}Oz`] || null])), alerts: await recentAlerts(env, client.id) };
+    const fresh = { ...client, data: JSON.stringify(d) };
+    const q = d.quo || {};
+    return {
+      settings: metalSettings(d), thresholds: THRESHOLDS, spot: Object.fromEntries(METALS.map((m) => [m.key, spot[`${m.key}Oz`] || null])), alerts: await recentAlerts(env, client.id),
+      // Upozorenja timu (4.12.2026): brojevi, kanal (Quo broj radnje) i GHL (LeadConnector aplikacija), plus zadnja slanja.
+      notify: metalNotify(d),
+      quo: { ready: !!(q.key && (q.fromId || q.from)), from: q.from || '' },
+      ghl: { connected: !!(d.ghl?.enabled && d.ghl?.token && d.ghl?.locationId), tag: METAL_TAG, field: `contact.${METAL_FIELD[0]}`, contact: !!d.metals?.ghlContact },
+      sends: await metalSends(env, fresh.id),
+    };
   };
+  // Proba: ista poruka na sve upisane brojeve, odmah (da radnja vidi da stiže prije pravog pomaka cijene).
+  if (p === '/api/portal/metals/test' && request.method === 'POST') {
+    if (sess.kind === 'view-as') return json({ error: 'Admin view is read-only.' }, 403);
+    const d = JSON.parse(client.data || '{}');
+    if (!metalNotify(d).sms.length && !metalNotify(d).ghl) return json({ error: 'Add a phone number first and save.' }, 400);
+    const out = await notifyMetalTeam(env, client, d, null, Date.now());
+    return json({ ...out, ...(await metalPayload(JSON.parse((await env.DB.prepare('SELECT data FROM clients WHERE id = ?').bind(client.id).first())?.data || '{}'))) });
+  }
   if (p === '/api/portal/metals' && request.method === 'GET') {
     const u = new URL(request.url);
     const range = u.searchParams.get('range') || '1m';
@@ -1875,6 +1892,8 @@ async function portalApi(request, env, p, secure, ctx) {
     const b = await request.json().catch(() => ({}));
     const alerts = cleanMetalSettings(b.alerts || {});
     if (alerts.error) return json({ error: alerts.error }, 400);
+    const notify = b.notify ? cleanMetalNotify(b.notify) : null;
+    if (notify?.error) return json({ error: notify.error }, 400);
     const d = JSON.parse(client.data || '{}');
     const prev = metalSettings(d);
     // Osnovica kreće od današnje cijene kad se uključi upozorenje, promijeni prag ili doda metal: razlika se računa od tog trenutka.
@@ -1885,7 +1904,7 @@ async function portalApi(request, env, p, secure, ctx) {
       if (!alerts.metals[m.key]) delete base[m.key];
       else if (spot[m.key] > 0 && (reset || !prev.alerts.metals[m.key] || !(base[m.key] > 0))) base[m.key] = spot[m.key];
     }
-    d.metals = { ...(d.metals || {}), alerts, base };
+    d.metals = { ...(d.metals || {}), alerts, base, ...(notify ? { notify } : {}) };
     await env.DB.prepare('UPDATE clients SET data = ? WHERE id = ?').bind(JSON.stringify(d), client.id).run();
     return json(await metalPayload(d));
   }
@@ -3269,6 +3288,8 @@ async function workflowsView(env, client, origin, at = 0) {
       webhook: !!q.webhookId, webhookError: q.webhookError || null, webhookUrl: q.hookKey ? `${origin}/api/hooks/quo/${q.hookKey}` : '', lastOk: q.lastOk || null, lastError: q.lastError || null,
     },
     flows,
+    // Metal movement upozorenja timu (podešavaju se u tabu Metal movement; ovdje samo pregled).
+    metalTeam: { on: metalSettings(d).alerts.on, threshold: metalSettings(d).alerts.threshold, numbers: metalNotify(d).sms.map(fmtUs), ghl: metalNotify(d).ghl, last: (await metalSends(env, client.id, 1))[0] || null },
     connections: await connectionsView(env, client, d, { ghlConnected, ghlOn, conn, st, now }),
     history: hist.map((r) => historyItem(r, now, { quoReady, optSet: histOpt, rows: hist })),
     attention,
@@ -3473,6 +3494,7 @@ async function quoHook(request, env, ctx, hookKey) {
   if (ev.type === 'message.delivered') {
     await env.DB.prepare('UPDATE ghl_events SET acked_at = ? WHERE client_id = ? AND ext_id = ?').bind(now, client.id, String(res.id || '')).run();
     await quoteTextStatus(env, client.id, String(res.id || ''), { textDelivered: now });
+    await env.DB.prepare(`UPDATE metal_alert_sends SET status = 'delivered', done_at = ? WHERE client_id = ? AND ext_id = ? AND status = 'sent'`).bind(now, client.id, String(res.id || '')).run().catch(() => {});
   } else if (ev.type === 'message.failed' || ev.type === 'message.undelivered') {
     // tries = 3: sweep ga ne pokušava ponovo (poruka je već otišla kod Quo-a, nije stigla do kupca).
     // Razlog: resource.errorCode iz Quo-a (npr. 30006 fiksni broj) u rečenicu; kod i razlog ostaju u delivery za istoriju i Needs attention.
@@ -3480,6 +3502,7 @@ async function quoHook(request, env, ctx, hookKey) {
     const reason = carrierReason(code);
     const dl = { sms: { status: ev.type === 'message.failed' ? 'failed' : 'undelivered', error: reason, code, at: now, final: true }, checkedAt: now, final: true };
     await env.DB.prepare(`UPDATE ghl_events SET status = 'failed', tries = 3, error = ?, delivery = json_patch(COALESCE(delivery, '{}'), ?) WHERE client_id = ? AND ext_id = ?`).bind(reason, JSON.stringify(dl), client.id, String(res.id || '')).run();
+    await env.DB.prepare(`UPDATE metal_alert_sends SET status = 'failed', error = ?, done_at = ? WHERE client_id = ? AND ext_id = ?`).bind(reason, now, client.id, String(res.id || '')).run().catch(() => {});
     // Ponuda (Approve & send): kartica leada više ne smije izgledati kao da je SMS stigao (28.11.2026, District test).
     await quoteTextStatus(env, client.id, String(res.id || ''), { textFailed: code ? `${reason} ${fixFor('carrier', reason)}` : 'The carrier did not deliver this text. Your Quo number may still need A2P approval, or this number cannot receive texts.' });
     await healthSweep(env, now, client.id).catch((e) => console.error('health notify', e.message));
@@ -5321,6 +5344,82 @@ async function quoConfig(env, client) {
   const key = await openQuoKey(env, client.id, q.key).catch(() => '');
   return key ? { key, cfg: q, from: q.fromId || q.from } : null;
 }
+// ---------- Metal movement: upozorenja timu (4.12.2026, Ognjen) ----------
+// Kad cron upiše upozorenje (isto kao u Notifications), ista poruka ide:
+//  1) SMS preko Quo broja radnje na brojeve iz kartice Price alerts (ne leadu; radi i bez A2P-a u GHL-u),
+//  2) GHL: interni kontakt "Metal price alerts" (DND, bez poruka prema njemu) dobija polje JL Metal Alert i tag `jl metal alert`;
+//     GHL workflow na taj tag šalje In-App obavještenje u LeadConnector aplikaciju i skida tag.
+// Svako slanje je red u metal_alert_sends (kartica Recent alerts); Quo webhook upisuje isporuku. Bez ponovnog pokušaja: cijena ide dalje.
+// Vrijeme slanja = vrijeme upozorenja (r.at), da se u Recent alerts slanja vežu za svoj red.
+async function notifyMetalHits(env, r, now = r?.at || Date.now()) {
+  let n = 0;
+  for (const h of r?.hits || []) {
+    try { const o = await notifyMetalTeam(env, { id: h.id, name: h.name, data: JSON.stringify(h.data) }, h.data, h.fired, now); n += o.sent; }
+    catch (e) { console.error('metal notify', h.id, e.message); }
+  }
+  return n;
+}
+async function storeOfClient(env, client, d) {
+  const row = await env.DB.prepare('SELECT data FROM forms WHERE client_id = ? ORDER BY rowid LIMIT 1').bind(client.id).first().catch(() => null);
+  return parseJson(row?.data).brand?.name || d.ghl?.storeName || client.name || '';
+}
+// fired = null: probna poruka iz portala.
+async function notifyMetalTeam(env, client, d, fired, now = Date.now()) {
+  const nt = metalNotify(d);
+  const out = { sent: 0, failed: 0 };
+  if (!nt.sms.length && !nt.ghl) return out;
+  const store = await storeOfClient(env, client, d);
+  const tz = bookingSettings(d.booking).tz || 'America/Denver';
+  const text = fired ? metalAlertText(store, fired, tz, now) : `${store ? `${store}: ` : ''}Test. Metal price alerts will come to this number when gold, silver or platinum moves ±${metalSettings(d).alerts.threshold}%.`;
+  const log = (channel, target, status, extra = {}) => env.DB.prepare('INSERT INTO metal_alert_sends (id, client_id, at, channel, target, body, ext_id, status, error) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(`${channel}:${now}:${target || '-'}:${rid(6)}`, client.id, now, fired ? channel : `${channel}-test`, target || null, text.slice(0, 1600), extra.ext || null, status, extra.error ? String(extra.error).slice(0, 300) : null).run().catch((e) => console.error('metal send log', e.message));
+  if (nt.sms.length) {
+    const quo = await quoConfig(env, client);
+    if (!quo) { await log('sms', null, 'skipped', { error: 'Quo is not connected, so no text was sent. Connect it in the Workflows tab.' }); out.failed++; }
+    else {
+      for (const to of nt.sms) {
+        if (to === toE164(quo.cfg.from)) { await log('sms', to, 'skipped', { error: 'This is your Quo number itself; Quo cannot text a number from itself.' }); out.failed++; continue; }
+        try { const r = await quoSend(quo.key, quo.from, to, text, quoFetch(env)); await log('sms', to, 'sent', { ext: r.id }); out.sent++; }
+        catch (e) { await log('sms', to, 'failed', { error: e.message }); out.failed++; }
+      }
+    }
+  }
+  if (nt.ghl) {
+    const conf = await ghlConfig(env, client);
+    if (conf) {
+      try {
+        const f = ghlFetch(env);
+        const m = d.metals || {};
+        let cid = m.ghlContact;
+        if (!cid) {
+          const c = await ghlCall(conf.token, 'POST', '/contacts/upsert', { locationId: conf.cfg.locationId, firstName: 'Metal price alerts', lastName: '(JewelryLead)', name: 'Metal price alerts (JewelryLead)', email: 'metal-alerts@jewelrylead.com', source: 'JewelryLead', dnd: true, tags: ['jl internal'] }, f);
+          cid = c.contact?.id || c.id;
+          if (!cid) throw new Error('GHL did not return a contact id');
+          await env.DB.prepare(`UPDATE clients SET data = json_set(COALESCE(data, '{}'), '$.metals.ghlContact', ?) WHERE id = ?`).bind(cid, client.id).run();
+        }
+        let field = m.ghlField;
+        if (!field?.id) {
+          field = (await ghlEnsureFields(conf.token, conf.cfg.locationId, [METAL_FIELD], f).catch((e) => { console.error('metal field', e.message); return {}; }))[METAL_FIELD[0]] || null;
+          if (field?.id) await env.DB.prepare(`UPDATE clients SET data = json_set(COALESCE(data, '{}'), '$.metals.ghlField', json(?)) WHERE id = ?`).bind(JSON.stringify(field), client.id).run();
+        }
+        if (field?.id) await ghlSetFields(conf.token, cid, { [METAL_FIELD[0]]: field }, { [METAL_FIELD[0]]: text }, {}, f);
+        await ghlFireTag(conf.token, cid, METAL_TAG, f);
+        await log('ghl', METAL_TAG, 'sent', field?.id ? {} : { error: 'Tag sent, but the JL Metal Alert field could not be created (token needs the Custom Fields scopes).' });
+        out.sent++;
+      } catch (e) {
+        // Kontakt obrisan u GHL-u: sljedeći put pravimo novi.
+        if (/not found|404/i.test(e.message)) await env.DB.prepare(`UPDATE clients SET data = json_remove(data, '$.metals.ghlContact') WHERE id = ?`).bind(client.id).run().catch(() => {});
+        await log('ghl', METAL_TAG, 'failed', { error: e.message }); out.failed++;
+      }
+    }
+  }
+  return out;
+}
+async function metalSends(env, clientId, limit = 60) {
+  return (await env.DB.prepare('SELECT at, channel, target, status, error, done_at FROM metal_alert_sends WHERE client_id = ? ORDER BY at DESC LIMIT ?').bind(clientId, limit).all().catch(() => ({ results: [] }))).results
+    .map((r) => ({ at: r.at, channel: r.channel, target: r.channel.startsWith('sms') ? r.target : null, label: r.channel.startsWith('sms') && r.target ? fmtUs(r.target) : null, status: r.status, error: r.error, doneAt: r.done_at }));
+}
+
 async function quoNote(env, clientId, ok, error) {
   const q = ok ? `json_set(COALESCE(data, '{}'), '$.quo.lastOk', ?, '$.quo.lastError', json('null'))` : `json_set(COALESCE(data, '{}'), '$.quo.lastError', json(?))`;
   await env.DB.prepare(`UPDATE clients SET data = ${q} WHERE id = ? AND json_extract(data, '$.quo') IS NOT NULL`)

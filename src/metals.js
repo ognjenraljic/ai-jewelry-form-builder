@@ -178,8 +178,9 @@ export async function metalSweep(env, now = Date.now(), spot = null) {
       env.DB.prepare('DELETE FROM metal_alerts WHERE at < ?').bind(now - 400 * DAY),
     ]);
   }
-  const clients = (await env.DB.prepare('SELECT id, data FROM clients WHERE archived_at IS NULL').all()).results;
+  const clients = (await env.DB.prepare('SELECT id, name, data FROM clients WHERE archived_at IS NULL').all()).results;
   let fired = 0;
+  const hits = [];
   for (const c of clients) {
     let d;
     try { d = JSON.parse(c.data || '{}'); } catch { continue; }
@@ -192,8 +193,47 @@ export async function metalSweep(env, now = Date.now(), spot = null) {
     for (const f of r.fired) batch.push(env.DB.prepare('INSERT INTO metal_alerts (client_id, metal, from_price, to_price, pct, at) VALUES (?,?,?,?,?,?)').bind(c.id, f.metal, f.from, f.to, f.pct, now));
     await env.DB.batch(batch);
     fired += r.fired.length;
+    if (r.fired.length) hits.push({ id: c.id, name: c.name, data: d, fired: r.fired });
   }
-  return { sampled: true, clients: clients.length, fired };
+  return { sampled: true, clients: clients.length, fired, hits, at: now };
+}
+
+// ---------- Upozorenja timu: SMS na brojeve radnje (Quo) i LeadConnector aplikacija (GHL tag), 4.12.2026 ----------
+export const METAL_TAG = 'jl metal alert';
+export const METAL_FIELD = ['jl_metal_alert', 'JL Metal Alert', 'LARGE_TEXT'];
+const MAX_NUMBERS = 5;
+// US broj u E.164 (+1XXXXXXXXXX) ili null.
+export function usE164(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '1') d = d.slice(1);
+  return /^[2-9]\d{2}[2-9]\d{6}$/.test(d) ? `+1${d}` : null;
+}
+export const fmtUs = (e) => (/^\+1\d{10}$/.test(String(e || '')) ? String(e).replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3') : String(e || ''));
+export function metalNotify(clientData) {
+  const n = clientData?.metals?.notify || {};
+  return { sms: Array.isArray(n.sms) ? n.sms.filter((x) => /^\+1\d{10}$/.test(x)).slice(0, MAX_NUMBERS) : [], ghl: n.ghl !== false };
+}
+// Brojevi iz portala: niz ili tekst sa zarezima / novim redovima. Greška imenuje broj koji ne valja.
+export function cleanMetalNotify(b = {}) {
+  const parts = (Array.isArray(b.sms) ? b.sms : String(b.sms || '').split(/[,;\n]+/)).map((x) => String(x).trim()).filter(Boolean);
+  const sms = [];
+  for (const p of parts) {
+    const e = usE164(p);
+    if (!e) return { error: `"${p.slice(0, 30)}" is not a US phone number. Use 10 digits, for example 720 500 6398.` };
+    if (!sms.includes(e)) sms.push(e);
+  }
+  if (sms.length > MAX_NUMBERS) return { error: `Up to ${MAX_NUMBERS} numbers.` };
+  return { sms, ghl: b.ghl !== false };
+}
+const LABEL = Object.fromEntries(METALS.map((m) => [m.key, m.label]));
+const usd = (v) => `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Isti tekst kao obavještenje u portalu ("Silver moved -5.08% · $45.76 to $43.43 per oz"), jedan red po metalu.
+export function metalAlertText(store, fired, tz = 'America/Denver', now = Date.now()) {
+  let when;
+  try { when = new Date(now).toLocaleString('en-US', { timeZone: tz, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); }
+  catch { when = new Date(now).toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); }
+  const lines = fired.map((f) => `${LABEL[f.metal] || f.metal} moved ${f.pct > 0 ? '+' : ''}${Number(f.pct).toFixed(2)}% · ${usd(f.from)} to ${usd(f.to)} per oz`);
+  return `${store ? `${store}: ` : ''}Metal movement, ${when}\n${lines.join('\n')}`;
 }
 export async function recentAlerts(env, clientId, limit = 20) {
   return (await env.DB.prepare('SELECT id, metal, from_price, to_price, pct, at FROM metal_alerts WHERE client_id = ? ORDER BY at DESC LIMIT ?').bind(clientId, limit).all()).results
