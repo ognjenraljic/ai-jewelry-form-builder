@@ -143,6 +143,9 @@ function quoteState(l, ls, key) {
     const saved = l.quotes?.[slot];
     q.spec = saved?.spec && saved.spec.type === ls.spec.type ? { ...ls.spec, ...saved.spec } : { ...q.suggested };
     q.price = saved?.price ?? null;
+    // AI ponuda koju zlatar nije dirao (auto, bez adjAt) JE izračunata ponuda: njeni izbori i zaključana cijena su
+    // polazna tačka za undo (4.12.2026), inače bi svaka auto ponuda izgledala promijenjeno jer čuva cijenu.
+    if (saved?.auto === true && !saved.adjAt && saved.spec?.type === ls.spec.type) { q.suggested = { ...q.spec }; q.basePrice = saved.price ?? null; }
     q.show = saved?.show === true;
     restoreQuote(q, saved);
   }
@@ -465,6 +468,21 @@ function toggleFlow(id) {
   }
 }
 
+// Undo (Ognjen 4.12.2026): ikonica pored cijene vraća cijenu i izbore na ono što je sistem izračunao
+// (Estimated price = kupčev izbor, Fits the budget = prijedlog u budžet), i kad je kartica zatvorena.
+const UNDO_SVG = '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M7.5 5.5 4 9l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 9h7a4 4 0 0 1 0 8H9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+// Isti izbori bez obzira na redoslijed ključeva i prazno/nedostaje (sačuvani spec dolazi sa servera drugim redom,
+// pa je JSON poređenje pokazivalo "izmijenjeno" i kad zlatar ništa nije dirao).
+const sameSpec = (a = {}, b = {}) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => String(a[k] ?? '') === String(b[k] ?? ''));
+// Promijenjeno = drugi izbori ili cijena različita od izračunate (undo se pokazuje samo tada).
+function quoteChanged(q) {
+  if (!sameSpec(q.spec, q.suggested)) return true;
+  if (q.price == null) return false;
+  const base = q.basePrice ?? estimate(PR(), q.suggested).total;
+  return base == null || Math.round(q.price) !== Math.round(base);
+}
+const undoBtn = (key, cls = '') => `<button type="button" class="qundo${cls}" data-act="quote-reset" data-q="${esc(key)}" aria-label="Undo changes: back to the calculated price and specs" data-tip="Back to the calculated price and specs">${UNDO_SVG}</button>`;
+
 // Jedna ponuda (kartica): broj, budžet, konačna cijena, izmjene, izbori, razrada, poruka.
 function offerBox(l, ls, key) {
   const pricing = PR();
@@ -473,11 +491,11 @@ function offerBox(l, ls, key) {
   const est = estimate(pricing, q.spec);
   const fin = est.total == null ? null : finalTotal(q, est);
   const diff = specDiff(ls, q.spec);
-  const changed = JSON.stringify(q.spec) !== JSON.stringify(q.suggested) || q.price != null;
+  const changed = quoteChanged(q);
   const title = picked ? 'Estimated price' : Number.isFinite(ls.budget?.high) ? 'Fits the budget' : 'Your quote';
   const badge = picked ? (diff.length ? 'Adjusted' : '') : diff.length ? 'Suggested' : 'As picked';
   const sub = picked ? (diff.length ? 'Adjusted from what the customer picked' : 'What the customer picked') : diff.length ? `${diff.length} change${diff.length === 1 ? '' : 's'} from the customer's picks` : 'Same as the customer picked';
-  const head = `<div class="calc-head"><p class="calc-sub">${sub}</p>${changed ? `<button type="button" class="qreset" data-act="quote-reset" data-q="${esc(key)}">Reset</button>` : badge ? `<span class="qbadge">${badge}</span>` : ''}</div>`;
+  const head = `<div class="calc-head"><p class="calc-sub">${sub}</p>${changed ? `<button type="button" class="qreset" data-act="quote-reset" data-q="${esc(key)}">${UNDO_SVG}<span>Back to calculated</span></button>` : badge ? `<span class="qbadge">${badge}</span>` : ''}</div>`;
   const num = est.total == null
     ? (est.blocked ? `<p class="calc-empty calc-blocked">${esc(est.blocked)}.</p>` : `<p class="calc-empty">Missing in your prices: ${est.missing.map(esc).join(', ')}.</p>${picked ? '<button type="button" class="btn small" data-tab="pricing">Set prices</button>' : ''}`)
     : `<p class="calc-num" data-qk="${esc(key)}" data-count="${Math.round(fin)}" data-from="${Math.round(q.animFrom ?? fin)}">${money(q.animFrom ?? fin)}</p><div class="bm-wrap">${budgetMeter(fin, ls.budget, ls.budgetLabel) || (ls.budgetLabel ? `<p class="calc-diff">Budget ${esc(ls.budgetLabel)}</p>` : '')}</div>${priceControl(key, q, est)}${est.disclosures?.length ? `<p class="calc-terms">${esc(est.disclosures.join(' · '))}</p>` : ''}`;
@@ -490,7 +508,7 @@ function offerBox(l, ls, key) {
   // Otvorena ostaje otvorena dok se stranica ne osvježi (i kroz ponovno crtanje kartice).
   const bn = fin == null ? null : budgetNote(fin, ls.budget);
   const sum = `<summary class="calc-fold-sum"><span class="calc-fold-t"><span class="calc-title">${title}</span>${q.msg != null ? '<span class="calc-fold-tag">Message ready</span>' : ''}${!picked && q.show ? '<span class="calc-fold-tag on-page">On sales page</span>' : ''}</span>
-    <span class="calc-fold-r">${fin == null ? '<em>Missing prices</em>' : `<b>${money(fin)}</b>${bn ? `<em class="${bn.cls}">${bn.text}</em>` : ''}`}</span><i class="calc-fold-x" aria-hidden="true"></i></summary>`;
+    ${changed ? undoBtn(key, ' in-sum') : ''}<span class="calc-fold-r">${fin == null ? '<em>Missing prices</em>' : `<b>${money(fin)}</b>${bn ? `<em class="${bn.cls}">${bn.text}</em>` : ''}`}</span><i class="calc-fold-x" aria-hidden="true"></i></summary>`;
   // Fits the budget ide na stranicu kupca samo kad je uključeno (da se može poslati kasnije, npr. poslije 3-5 dana).
   const showRow = picked ? '' : `<label class="qshow"><input type="checkbox" data-qshow="${esc(key)}" ${q.show ? 'checked' : ''} /><span><b>Show on sales page</b><em>${q.show ? "Option 2 is on the customer's page" : "Hidden from the customer's page until you turn it on"}</em></span></label>${!q.show && q.msg != null ? '<p class="qshow-note">Turn this on before you send the message, so the page shows both options.</p>' : ''}`;
   return `<details class="calc-box calc-fold${picked ? '' : ' quote'}" data-qbox="${esc(key)}" ${q.boxOpen ? 'open' : ''}>${sum}<div class="calc-fold-body">${head}${num}${showRow}${tags}${controls}${est.total != null ? breakdown(adjusted(est, q)) : ''}${gen}</div></details>`;
@@ -609,7 +627,7 @@ function quoteReset(key) {
   const prev = estimate(PR(), q.spec);
   if (prev.total != null) q.animFrom = Math.round(finalTotal(q, prev));
   q.spec = { ...q.suggested };
-  q.price = null;
+  q.price = q.basePrice ?? null;
   queueAdjSave(key);
   renderCalc(qkLead(key));
 }
@@ -2289,7 +2307,7 @@ app.addEventListener('click', async (e) => {
   if (t.dataset?.copy != null) { if ((await copyText(t, t.dataset.copy)) && t.dataset.copyLead) track(t.dataset.copyLead, { type: 'contact_copied', what: t.dataset.copyWhat }); return; }
   // Quote radni sto (Fits the budget): izbori, reset, poruka.
   if (t.tagName === 'BUTTON' && t.dataset.q && t.dataset.qf) { quoteEdit(t.dataset.q, t.dataset.qf, t.dataset.qv, t.dataset.qd); return; }
-  if (t.dataset?.act === 'quote-reset') { quoteReset(t.dataset.q); return; }
+  if (t.dataset?.act === 'quote-reset') { e.preventDefault(); quoteReset(t.dataset.q); return; }
   if (t.dataset?.live) { setLive(t.dataset.live, t.dataset.on === '1'); return; }
   if (t.dataset?.prtab) {
     P.prTab = t.dataset.prtab; safe(() => localStorage.setItem('jl_pr_tab', P.prTab));
