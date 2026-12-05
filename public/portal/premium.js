@@ -38,7 +38,7 @@
     ['copper', 'Burnt Copper', 'Warm copper', '#e07a48', 'rgba(210,105,60,.85)'],
     ['glacier', 'Glacier Blue', 'Cool blue', '#5baff9', 'rgba(21,121,230,.9)'],
     ['smoke', 'Smoke', 'Soft lavender grey', '#c3bbcc', 'rgba(170,162,179,.8)'],
-    // 10 novih (5.12.2026, Ognjen: "dodaj još 10 paleta da vidimo šta se najbolje uklapa")
+    // 11 novih (5.12.2026, Ognjen: "dodaj još 10 paleta", pa još jednu da obje kolone menija imaju isto, 18 ukupno)
     ['gold', '24K Gold', 'Rich yellow gold', '#f2b632', 'rgba(242,170,40,.85)'],
     ['champagne', 'Champagne', 'Soft pale gold', '#e6cb94', 'rgba(222,190,128,.8)'],
     ['emerald', 'Emerald', 'Deep green', '#35c486', 'rgba(34,180,112,.85)'],
@@ -48,6 +48,7 @@
     ['onyx', 'Onyx', 'Pure black and white', '#f4f4f4', 'rgba(255,255,255,.55)'],
     ['pearl', 'Pearl', 'Warm ivory', '#eee3d1', 'rgba(236,220,196,.7)'],
     ['ice', 'Iced Out', 'Diamond ice blue', '#9fe8ff', 'rgba(120,220,255,.9)'],
+    ['tanzanite', 'Tanzanite', 'Blue violet', '#8a7cf4', 'rgba(112,92,240,.88)'],
     ['midnight', 'Midnight Navy', 'Navy base, periwinkle glow', '#8aa8ff', 'rgba(90,120,255,.9)'],
   ];
   const app = document.getElementById('app');
