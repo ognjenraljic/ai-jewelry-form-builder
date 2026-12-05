@@ -38,6 +38,17 @@
     ['copper', 'Burnt Copper', 'Warm copper', '#e07a48', 'rgba(210,105,60,.85)'],
     ['glacier', 'Glacier Blue', 'Cool blue', '#5baff9', 'rgba(21,121,230,.9)'],
     ['smoke', 'Smoke', 'Soft lavender grey', '#c3bbcc', 'rgba(170,162,179,.8)'],
+    // 10 novih (5.12.2026, Ognjen: "dodaj još 10 paleta da vidimo šta se najbolje uklapa")
+    ['gold', '24K Gold', 'Rich yellow gold', '#f2b632', 'rgba(242,170,40,.85)'],
+    ['champagne', 'Champagne', 'Soft pale gold', '#e6cb94', 'rgba(222,190,128,.8)'],
+    ['emerald', 'Emerald', 'Deep green', '#35c486', 'rgba(34,180,112,.85)'],
+    ['sapphire', 'Sapphire', 'Royal blue', '#5b7cfa', 'rgba(64,98,245,.9)'],
+    ['ruby', 'Ruby', 'Deep red', '#e5485f', 'rgba(220,50,80,.85)'],
+    ['rosequartz', 'Rose Quartz', 'Soft pink', '#f294bf', 'rgba(240,130,180,.85)'],
+    ['onyx', 'Onyx', 'Pure black and white', '#f4f4f4', 'rgba(255,255,255,.55)'],
+    ['pearl', 'Pearl', 'Warm ivory', '#eee3d1', 'rgba(236,220,196,.7)'],
+    ['ice', 'Iced Out', 'Diamond ice blue', '#9fe8ff', 'rgba(120,220,255,.9)'],
+    ['midnight', 'Midnight Navy', 'Navy base, periwinkle glow', '#8aa8ff', 'rgba(90,120,255,.9)'],
   ];
   const app = document.getElementById('app');
   if (!app) return;
@@ -61,7 +72,7 @@
       host.insertBefore(box, signout || null);
     }
     box.innerHTML = `<button type="button" class="btn theme-btn" aria-label="Portal theme" aria-haspopup="true" aria-expanded="${open}" data-theme-btn>${BRUSH}</button>
-      <div class="theme-menu" role="menu" ${open ? '' : 'hidden'}><h4>Portal theme</h4>${THEMES.map(([k, n, d, acc, glow]) => `<button type="button" role="menuitemradio" aria-checked="${k === cur()}" class="theme-opt ${k === cur() ? 'on' : ''}" data-theme-key="${k}"><span class="theme-dot" style="--d:${acc};--g:${glow}" aria-hidden="true"></span><span>${n}<small>${d}</small></span></button>`).join('')}</div>`;
+      <div class="theme-menu" role="menu" ${open ? '' : 'hidden'}><h4>Portal theme</h4><div class="theme-list">${THEMES.map(([k, n, d, acc, glow]) => `<button type="button" role="menuitemradio" aria-checked="${k === cur()}" class="theme-opt ${k === cur() ? 'on' : ''}" data-theme-key="${k}"><span class="theme-dot" style="--d:${acc};--g:${glow}" aria-hidden="true"></span><span>${n}<small>${d}</small></span></button>`).join('')}</div></div>`;
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-theme-btn]');
